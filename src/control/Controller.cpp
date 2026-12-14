@@ -173,7 +173,8 @@ json Controller::settings() const {
             {"assignments", config_.assignments},
             {"playlist",
              {{"interval", config_.playlistInterval},
-              {"outputs", config_.playlistOutputs}}},
+              {"outputs", config_.playlistOutputs},
+              {"recency_bias", config_.playlistRecencyBias}}},
             {"ui",
              {{"enabled", config_.uiEnabled},
               {"port", config_.uiPort},
@@ -367,6 +368,15 @@ bool Controller::updateSettings(const json& patch, std::string& error,
                 if (!stringList(p, "outputs", next.playlistOutputs, error))
                     return false;
                 rotation = true;
+            }
+            if (p.contains("recency_bias")) {
+                // Read at each pick, so no rotation refresh is needed.
+                double b = p["recency_bias"].get<double>();
+                if (!(b >= 0.0 && b <= Config::kMaxRecencyBias)) {
+                    error = "recency_bias must be 0..5";
+                    return false;
+                }
+                next.playlistRecencyBias = b;
             }
         }
         if (patch.contains("ui")) {

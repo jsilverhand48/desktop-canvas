@@ -28,5 +28,7 @@ IPC socket (`handleIpc`, desktop-canvasctl) and the browser settings UI
 - Every write persists config.json and triggers the live effect it needs;
   the mapping is documented at the top of `Controller.h` (instance
   restarts, rescans, `Rotator::refresh`, mute, assignments, blacklist).
+  `playlist.recency_bias` (0..5) is reported by `settings()` and takes
+  effect at the next rotation pick.
   UI port / enabled changes return a note that they apply after a daemon
   restart.

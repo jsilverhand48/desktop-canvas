@@ -489,6 +489,15 @@ function renderSettings() {
   volume.addEventListener('input', () => { volumeText.textContent = volume.value; });
 
   const interval = el('input', { type: 'number', min: 0, step: 'any', value: +(s.playlist.interval / 60).toFixed(2), style: 'width: 120px' });
+  // Recency bias: weight of each candidate = (picks since it last showed) ^ bias.
+  const bias = el('input', { type: 'range', min: 0, max: 5, step: 0.5, value: s.playlist.recency_bias ?? 1 });
+  const biasLabel = v => {
+    const n = Number(v);
+    const word = n === 0 ? 'off (uniform)' : n <= 1 ? 'mild' : n <= 2.5 ? 'strong' : 'very strong';
+    return `${n.toFixed(1)}  ${word}`;
+  };
+  const biasText = el('span', { text: biasLabel(bias.value) });
+  bias.addEventListener('input', () => { biasText.textContent = biasLabel(bias.value); });
   const rotateOutputs = outputs.map(name => ({
     name, box: el('input', { type: 'checkbox', checked: s.playlist.outputs.includes(name) }),
   }));
@@ -553,7 +562,9 @@ function renderSettings() {
       ...field('Interval (minutes)', interval, '0 turns rotation off. Enable wallpapers in the Library tab.'),
       ...field('Rotating outputs', el('div', { class: 'row' },
         ...(rotateOutputs.length ? rotateOutputs.map(r => el('label', { class: 'row' }, r.box, r.name)) : [el('span', { class: 'muted', text: 'no outputs' })])),
-        'None checked = every output, all showing the same wallpaper.')),
+        'None checked = every output, all showing the same wallpaper.'),
+      ...field('Favour unseen wallpapers', el('div', { class: 'row' }, bias, biasText),
+        'Wallpapers that have not shown in a while are more likely to be picked; one that just showed is less likely. 0 makes every pick equally likely.')),
     el('fieldset', {}, el('legend', { text: 'Scenes' }),
       ...field('Random dropdown values', randomize, 'Each launch picks random poses, modes and styles (per wallpaper limits in the Library).'),
       ...field('Allow NSFW options', nsfw, 'Lets random picks use options labelled NSFW or nude unless a wallpaper restricts them.'),
@@ -601,6 +612,7 @@ function renderSettings() {
       playlist: {
         interval: Math.round(Number(interval.value) * 60),
         outputs: rotateOutputs.filter(r => r.box.checked).map(r => r.name),
+        recency_bias: Number(bias.value),
       },
       scene: {
         assets_dir: assets.value.trim(),

@@ -19,6 +19,7 @@
 //   broken (ids removed)             -> InstanceManager::clearBroken()
 //   enabled wallpapers               -> Rotator::refresh()
 //   playlist interval / outputs      -> Rotator::refresh(rearm) or stop()
+//   playlist recency_bias            -> next rotation pick
 //   scene randomize / nsfw, pinned or allowed values
 //                                    -> next launch (optionally relaunch
 //                                       now via "apply": true)

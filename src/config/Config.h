@@ -28,7 +28,8 @@
 //   "broken": ["<wallpaper id>", ...],            // auto blacklist
 //   "playlist": {
 //     "interval": 900,                              // seconds, 0 = no rotation
-//     "outputs": ["DP-5"]                           // [] = every output
+//     "outputs": ["DP-5"],                          // [] = every output
+//     "recency_bias": 1.0                           // 0 = uniform, max 5
 //   },
 //   "wallpapers": {                               // per wallpaper choices
 //     "3826693905": {
@@ -63,6 +64,11 @@
 // single canvas stretched over them, when every listed output resolves to
 // the same scene wallpaper. An output belongs to at most one span; invalid
 // entries are dropped on load.
+//
+// recency_bias: how strongly a rotation pick favours wallpapers that have
+// not shown in a while (weight = picks since last shown ^ bias, see
+// source/Playlist.h). The pick history itself lives beside the config file
+// in rotation-history.json, written by Rotator, not in config.json.
 //
 // The playlist block holds rotation *settings* only. The wallpaper a
 // rotation tick picks is deliberately not written here: it lives in
@@ -136,6 +142,10 @@ struct Config {
     // narrows which outputs rotate at all (empty = all of them).
     int playlistInterval = 0;  // seconds; <= 0 disables rotation
     std::vector<std::string> playlistOutputs;
+    // Favour wallpapers not shown in a while: each candidate weighs
+    // (picks since it last showed) ^ bias. 0 = uniform, clamped 0..5.
+    double playlistRecencyBias = 1.0;
+    static constexpr double kMaxRecencyBias = 5.0;
 
     // Browser settings UI served by the daemon on 127.0.0.1:uiPort.
     bool uiEnabled = true;

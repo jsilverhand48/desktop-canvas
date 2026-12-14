@@ -18,7 +18,9 @@ HTML, CSS and JavaScript: no framework, no build step.
     display condition is false for the pinned values are hidden (their pins
     are kept) and appear after saving the values they depend on. Save can
     relaunch the wallpaper if it is showing.
-  - Settings: every global setting grouped (display, audio, rotation,
+  - Settings: every global setting grouped (display, audio, rotation
+    (interval, outputs, and a "Favour unseen wallpapers" slider for
+    `playlist.recency_bias`, 0 to 5),
     scenes (random options, mouse, assets folder), fullscreen apps (pause, only while
     focused, ignored app ids, KDE bridge), screen spans (one comma
     separated output list per line), assignments, library folders, web,

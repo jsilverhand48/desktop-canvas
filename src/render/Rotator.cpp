@@ -1,5 +1,5 @@
 // Implementation of Rotator declared in Rotator.h. See the header for the
-// scoping and persistence rules.
+// scoping, persistence and recency weighting rules.
 #include "render/Rotator.h"
 
 #include <chrono>
@@ -35,6 +35,7 @@ bool Rotator::start() {
         timer_ = 0;
     }
     dueAtMs_ = 0;
+    loadHistory();
     playlist_.setIds(config_.enabledIds());
     if (config_.playlistInterval <= 0) {
         log::info() << playlist_.size()
@@ -58,6 +59,7 @@ bool Rotator::start() {
 }
 
 void Rotator::refresh(bool rearm) {
+    loadHistory();
     playlist_.setIds(config_.enabledIds());
     if (config_.playlistInterval <= 0 || playlist_.empty()) {
         if (timer_) {
@@ -107,7 +109,12 @@ void Rotator::arm() {
 
 void Rotator::tick() {
     std::string id = playlist_.pick(
-        current_, [this](const std::string& c) { return manager_.usable(c); });
+        current_, [this](const std::string& c) { return manager_.usable(c); },
+        config_.playlistRecencyBias);
+    if (!id.empty()) {
+        auto path = historyPath();
+        if (!path.empty()) playlist_.saveHistory(path);
+    }
     if (id.empty()) {
         log::warn() << "no usable wallpaper among " << playlist_.size()
                     << " enabled id(s) (checked against the library)";
@@ -133,6 +140,20 @@ void Rotator::tick() {
     // Re-arm even when the pick failed so a library that appears later (or a
     // reload that fixes the ids) resumes rotating on its own.
     if (config_.playlistInterval > 0) arm();
+}
+
+std::filesystem::path Rotator::historyPath() const {
+    if (config_.sourcePath.empty()) return {};
+    return config_.sourcePath.parent_path() / "rotation-history.json";
+}
+
+void Rotator::loadHistory() {
+    if (historyLoaded_) return;
+    historyLoaded_ = true;
+    auto path = historyPath();
+    if (!path.empty() && playlist_.loadHistory(path))
+        log::info() << "rotation history: " << playlist_.picks()
+                    << " earlier pick(s)";
 }
 
 uint64_t Rotator::secondsRemaining() const {

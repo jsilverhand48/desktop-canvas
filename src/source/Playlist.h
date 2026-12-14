@@ -11,9 +11,20 @@
 // are not present in the scanned library are kept here and filtered at pick
 // time by the caller, so a typo in the file is visible as a skip rather
 // than silently dropping the entry on load.
+//
+// Recency weighting: the playlist counts its picks and remembers, per id,
+// the pick number at which it was last drawn. pick() weights each candidate
+// by age^bias, where age is how many picks ago it was last shown (an id
+// never drawn counts as older than every other), so a wallpaper that has
+// not shown in a while is more likely than one that just did. bias 0 is a
+// uniform draw; larger values favour long unseen wallpapers more strongly.
+// The history survives restarts through loadHistory() / saveHistory().
 #pragma once
 
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -39,9 +50,12 @@ public:
     // Random id drawn from the entries accepted by `usable`, avoiding
     // `current` unless it is the only usable entry. Returns "" when nothing
     // is usable. `usable` lets the caller reject ids missing from the
-    // library, unsupported types, and the broken blacklist.
+    // library, unsupported types, and the broken blacklist. Each candidate
+    // weighs age^bias (see the header comment); bias <= 0 is uniform. The
+    // returned id is recorded as picked now.
     template <typename Predicate>
-    std::string pick(const std::string& current, Predicate usable) {
+    std::string pick(const std::string& current, Predicate usable,
+                     double bias = 0.0) {
         std::vector<const std::string*> pool;
         for (const auto& id : ids_)
             if (usable(id)) pool.push_back(&id);
@@ -54,13 +68,35 @@ public:
             });
         }
         if (pool.empty()) return current;
-        std::uniform_int_distribution<size_t> dist(0, pool.size() - 1);
-        return *pool[dist(rng_)];
+        std::vector<double> weights;
+        weights.reserve(pool.size());
+        for (const auto* id : pool) weights.push_back(weight(*id, bias));
+        std::discrete_distribution<size_t> dist(weights.begin(),
+                                                weights.end());
+        const std::string& chosen = *pool[dist(rng_)];
+        markPicked(chosen);
+        return chosen;
     }
+
+    // Picks since the last time id was drawn (picks() + 1 when never).
+    uint64_t age(const std::string& id) const;
+    // Selection weight of id for a given bias: age^bias, 1 when bias <= 0.
+    double weight(const std::string& id, double bias) const;
+    // Records id as drawn by the current pick.
+    void markPicked(const std::string& id);
+    uint64_t picks() const { return picks_; }
+
+    // Pick history as JSON ({"picks": n, "last": {"<id>": n}}). loadHistory
+    // returns false and keeps the current history when the file is missing
+    // or malformed; saveHistory writes atomically (temp file + rename).
+    bool loadHistory(const std::filesystem::path& path);
+    bool saveHistory(const std::filesystem::path& path) const;
 
 private:
     std::vector<std::string> ids_;
     std::filesystem::path path_;
+    uint64_t picks_ = 0;                        // picks made so far
+    std::map<std::string, uint64_t> lastPicked_;  // id -> pick number
     std::mt19937 rng_{std::random_device{}()};
 };
 

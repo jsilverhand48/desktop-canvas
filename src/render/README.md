@@ -87,7 +87,11 @@ Wallpaper instance orchestration and in-process backends.
   restores the user's own assignments. `refresh()` rebuilds the pool after
   wallpapers are enabled or disabled without forcing a pick (a running
   rotation keeps its schedule). With one usable wallpaper and random
-  variants on, a tick relaunches it so a new variant shows.
+  variants on, a tick relaunches it so a new variant shows. Picks are
+  weighted by recency with `playlist.recency_bias` (see
+  `source/Playlist.h`); the pick history is loaded once from
+  `rotation-history.json` beside the config file and rewritten after every
+  pick.
 - `VideoBackend` (`VideoInstance`), compiled into the `desktop-canvas`
   executable only (`CANVAS_HAVE_VIDEO`, set when libmpv is found), not into
   `canvas_daemon`. libmpv render API into a RenderSurface:

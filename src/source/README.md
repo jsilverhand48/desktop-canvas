@@ -23,6 +23,11 @@ Workshop content scanning and the user's rotation playlist.
   ids that are not in the library are skipped at draw time rather than
   dropped, and the id currently showing is excluded so a rotation tick
   always changes something. A failed load keeps the previous contents.
+  Picks are weighted by recency: each candidate weighs (picks since it last
+  showed) ^ bias, an id never drawn counting as the oldest, so a wallpaper
+  that just showed is unlikely and one unseen for long is likely; bias 0 is
+  uniform. `loadHistory()` / `saveHistory()` persist the pick counter and
+  per id last pick as JSON.
   Used by `render/Rotator`, `config/Config` (import) and `control/`.
 - `SceneOptions` reads every user property a scene declares in
   `project.json` (dropdowns, sliders, toggles, colours, text, headings) for

@@ -15,7 +15,11 @@ enabled yet (`importedPlaylistFrom`, saved by main.cpp); the key is not
 written back. `ui` configures the settings page (enabled, port, blur of
 Mature/Questionable previews).
 
-The `playlist` block (interval, outputs) holds rotation settings only.
+The `playlist` block (interval, outputs, recency_bias) holds rotation
+settings only. `recency_bias` (default 1, clamped 0..5) sets how strongly
+picks favour wallpapers not shown in a while; 0 is a uniform draw. The pick
+history behind it is kept by Rotator in `rotation-history.json` beside the
+config file, never in config.json.
 The wallpaper a rotation tick picks is deliberately not persisted: it lives
 in InstanceManager's runtime override map, so `assignments` keeps meaning the
 user's own choice and the config file is not rewritten every interval.

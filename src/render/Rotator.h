@@ -14,12 +14,21 @@
 //
 // Enabled ids that are missing from the library, unsupported, or on the
 // broken blacklist are skipped at pick time, so a stale entry costs one
-// skipped candidate rather than a blank screen. When only one usable
+// skipped candidate rather than a blank screen.
+//
+// Picks are weighted by recency (config playlistRecencyBias, see
+// source/Playlist.h): a wallpaper that has not shown in a while is more
+// likely than one that just did. The pick history is kept in
+// rotation-history.json next to the config file (Config::sourcePath), loaded
+// on the first start()/refresh() and rewritten after every pick, so the
+// weighting carries over daemon restarts. With no sourcePath it stays in
+// memory only. When only one usable
 // wallpaper is enabled and scene.randomize_options is on, a tick relaunches
 // it (InstanceManager::restartWallpaper) so a new random variant shows.
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 #include "source/Playlist.h"
@@ -65,6 +74,9 @@ public:
 private:
     void arm();
     void tick();
+    // Loads the pick history once, from historyPath().
+    void loadHistory();
+    std::filesystem::path historyPath() const;
 
     EventLoop& loop_;
     InstanceManager& manager_;
@@ -73,6 +85,7 @@ private:
     std::string current_;   // id most recently applied by a tick
     uint64_t timer_ = 0;    // EventLoop timer id, 0 = not armed
     uint64_t dueAtMs_ = 0;  // monotonic ms when the armed timer fires
+    bool historyLoaded_ = false;
 };
 
 }  // namespace canvas

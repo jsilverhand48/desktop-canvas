@@ -150,6 +150,14 @@ written to `config.json`: your `assignments` stay untouched, and turning
 rotation off restores them. A manual `set` during rotation shows immediately
 and holds until the next tick reclaims that output.
 
+Picks favour wallpapers that have not shown in a while. Each candidate's
+chance is proportional to (rotation picks since it last showed) raised to
+the **recency bias** (Settings > Rotation > Favour unseen wallpapers,
+`playlist.recency_bias`, 0 to 5, default 1). A wallpaper that just showed is
+unlikely to come back soon, one never shown counts as the longest unseen,
+and 0 makes every pick equally likely. The pick history is kept in
+`rotation-history.json` next to `config.json`, so it survives restarts.
+
 ### Random scene variants
 
 Many scenes offer poses, outfits or layouts as dropdowns. With **Random

@@ -2,6 +2,7 @@
 // JSON schema and precedence rules.
 #include "config/Config.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <set>
@@ -130,6 +131,9 @@ Config Config::load(const fs::path& path) {
         cfg.playlistInterval = p.value("interval", cfg.playlistInterval);
         for (const auto& o : p.value("outputs", json::array()))
             if (o.is_string()) cfg.playlistOutputs.push_back(o.get<std::string>());
+        if (p.contains("recency_bias") && p["recency_bias"].is_number())
+            cfg.playlistRecencyBias = std::clamp(
+                p["recency_bias"].get<double>(), 0.0, kMaxRecencyBias);
     }
     if (j.contains("wallpapers") && j["wallpapers"].is_object()) {
         for (const auto& [id, w] : j["wallpapers"].items()) {
@@ -227,7 +231,8 @@ bool Config::save(const fs::path& path) const {
     j["spans"] = spans;
     j["broken"] = broken;
     j["playlist"] = {{"interval", playlistInterval},
-                     {"outputs", playlistOutputs}};
+                     {"outputs", playlistOutputs},
+                     {"recency_bias", playlistRecencyBias}};
     j["wallpapers"] = json::object();
     for (const auto& [id, w] : wallpapers) {
         // Untouched entries (not enabled, nothing pinned or restricted) are
