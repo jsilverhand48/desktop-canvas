@@ -58,10 +58,12 @@ blocks the daemon's single threaded event loop.
   output (dropped when the output disappears, recreated when it returns or
   reports `closed()`), frame pacing, and the helper side of the protocol
   (hello, ready once every output presented, stats every 2 s as heartbeat;
-  pause, resume, quit, mute, volume, pointer, props, covered). Pointer
-  motion and buttons the helper sees itself (its own Wayland surfaces on
-  wlroots, polling on X11) go to the renderer too; on Plasma the daemon
-  forwards the KDE bridge's cursor as "pointer" messages. In window mode
+  pause, resume, quit, mute, volume, pointer, input, props, covered).
+  Pointer motion and buttons the helper sees itself (its own Wayland
+  surfaces on wlroots, polling on X11) go to the renderer too; on Plasma
+  the daemon forwards the KDE bridge's cursor as "pointer" messages and
+  left clicks on the empty desktop as "input" messages (other buttons and
+  the wheel are ignored), which become BTN_LEFT presses and releases. In window mode
   (`SceneHostOptions::windowWidth`, `windowHeight`) it makes one window
   through `Platform::createWindow` instead of output surfaces, ignores
   output changes, and ends the event loop cleanly when the window is
@@ -86,7 +88,10 @@ blocks the daemon's single threaded event loop.
   localStorage in
   `$XDG_DATA_HOME/desktop-canvas/localstorage/<wallpaper folder>.json`
   (`~/.local/share/...` without the variable; none for `--screenshot`),
-  and the left pointer button (BTN_LEFT) feeds their cursor events.
+  and the left pointer button (BTN_LEFT) feeds their cursor events. A
+  press is latched until the next rendered frame, so a click shorter than
+  one frame (66 ms at 15 fps) still shows the button down for one frame
+  and scripts get cursorDown, cursorUp and cursorClick.
   `--audio-fd N` (the daemon passes 4) maps the daemon's audio spectrum
   memory read only; every tick the engine gets the latest levels while
   its scene reads them, and SceneHost tells the daemon
@@ -104,7 +109,8 @@ blocks the daemon's single threaded event loop.
   scene cannot be read or has nothing drawable.
 - `Screenshot` headless rendering into an RGBA8 framebuffer object and an
   atomic PNG write through libpng (`--screenshot`, `--size`, `--frames`,
-  `--device`); `writePng()` also takes 1 (gray) and 3 (RGB) channel images
+  `--device`, `--pointer X,Y` for the cursor as fractions of the image,
+  for checking pointer effects such as X-ray reveals headless); `writePng()` also takes 1 (gray) and 3 (RGB) channel images
   for AssetTools.
 - `Sandbox` Landlock self restriction applied after the display connection
   and GL context exist: no file writes outside the cache, runtime and temp

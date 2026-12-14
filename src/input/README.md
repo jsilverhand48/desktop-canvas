@@ -21,4 +21,5 @@ scene.disable_mouse is on.
   clicks on the empty desktop over the KDE bridge (desktop/KdeBridge
   `Input`); InstanceManager::pointerInput hands them to
   WallpaperInstance::pointerInput. The web helper replays them as Qt mouse
-  events; scene helpers ignore them for now.
+  events; scene helpers turn left clicks into BTN_LEFT presses for script
+  cursor events (other buttons and the wheel are ignored there).

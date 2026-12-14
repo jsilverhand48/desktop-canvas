@@ -4,35 +4,99 @@
 // has "kde_bridge": true, and unloaded again when the daemon exits; it is
 // never installed as a permanent KWin script. It reports to the daemon over
 // the session bus:
-//   Cursor("x y")     the cursor in global logical coordinates, at most once
-//                     every CURSOR_INTERVAL_MS, so scene parallax and cursor
-//                     effects keep working while the Plasma desktop surface
-//                     (with the icons) sits above the wallpaper and takes the
-//                     pointer;
-//   Windows("[...]")  the fullscreen normal windows as JSON objects
-//                     {"app", "output", "active"}, whenever that may have
-//                     changed, for the fullscreen pause.
+//   Cursor("TOKEN x y")     the cursor in global logical coordinates, at
+//                           most once every CURSOR_INTERVAL_MS (a move inside
+//                           the interval is sent when it ends, so the
+//                           resting position always arrives), so scene
+//                           parallax, X-ray effects and web hover keep
+//                           working while the Plasma desktop surface (with
+//                           the icons) sits above the wallpaper and takes
+//                           the pointer;
+//   Windows("TOKEN [...]")  the fullscreen normal windows as JSON objects
+//                           {"app", "output", "active"}, whenever that may
+//                           have changed, for the fullscreen pause.
 // Arguments are strings so JavaScript number types cannot break the D-Bus
 // signature. The daemon only accepts calls from KWin's own bus connection.
+//
+// TOKEN: the daemon loads a copy of this file with __CANVAS_TOKEN__
+// replaced by a fresh random token for every load (KdeBridge::loadScript).
+// Every call carries it and the daemon answers "ok" for the copy it loaded
+// last and "stale" for anything else; a stale copy (left running by a
+// crashed daemon, or by KWin keeping an unloaded script alive) then
+// disconnects every handler and goes silent for good, so old copies can
+// never pile up and flood the bus.
 // Generated from desktop-canvas-bridge.js.in by CMake.
 "use strict";
 
 const SERVICE = "@CANVAS_APP_ID@";
 const PATH = "@CANVAS_BRIDGE_PATH@";
 const IFACE = "@CANVAS_APP_ID@.Bridge";
+const TOKEN = "__CANVAS_TOKEN__";
 const CURSOR_INTERVAL_MS = 8;
 
+let retired = false;
 let lastCursor = 0;
+let lastSent = "";
+let trailingArmed = false;
+const watched = [];
+
+// KWin's QTimer ignores singleShot from scripts, so the trailing timer
+// stops itself.
+const trailing = new QTimer();
+trailing.interval = CURSOR_INTERVAL_MS;
+trailing.timeout.connect(onTrailing);
+
+function call(method, text) {
+    if (retired) return;
+    callDBus(SERVICE, PATH, IFACE, method, TOKEN + " " + text, function (reply) {
+        if (reply === "stale") retire();
+    });
+}
+
+function retire() {
+    if (retired) return;
+    retired = true;
+    trailing.stop();
+    workspace.cursorPosChanged.disconnect(sendCursor);
+    workspace.windowAdded.disconnect(onWindowAdded);
+    workspace.windowRemoved.disconnect(onWindowRemoved);
+    workspace.windowRemoved.disconnect(sendWindows);
+    workspace.windowActivated.disconnect(sendWindows);
+    for (const w of watched) {
+        try {
+            w.fullScreenChanged.disconnect(sendWindows);
+            w.outputChanged.disconnect(sendWindows);
+        } catch (e) {}
+    }
+    watched.length = 0;
+}
+
+function onTrailing() {
+    trailing.stop();
+    trailingArmed = false;
+    sendCursor();
+}
 
 function sendCursor() {
+    if (retired) return;
     const now = Date.now();
-    if (now - lastCursor < CURSOR_INTERVAL_MS) return;
+    if (now - lastCursor < CURSOR_INTERVAL_MS) {
+        if (!trailingArmed) {
+            trailingArmed = true;
+            trailing.start();
+        }
+        return;
+    }
     lastCursor = now;
     const p = workspace.cursorPos;
-    callDBus(SERVICE, PATH, IFACE, "Cursor", Math.round(p.x) + " " + Math.round(p.y));
+    const text = Math.round(p.x) + " " + Math.round(p.y);
+    if (text === lastSent) return;
+    lastSent = text;
+    call("Cursor", text);
 }
 
 function sendWindows() {
+    if (retired) return;
     const list = [];
     for (const w of workspace.windowList()) {
         if (!w.normalWindow || !w.fullScreen) continue;
@@ -42,19 +106,29 @@ function sendWindows() {
             active: w === workspace.activeWindow,
         });
     }
-    callDBus(SERVICE, PATH, IFACE, "Windows", JSON.stringify(list));
+    call("Windows", JSON.stringify(list));
 }
 
 function watch(w) {
     w.fullScreenChanged.connect(sendWindows);
     w.outputChanged.connect(sendWindows);
+    watched.push(w);
+}
+
+function onWindowAdded(w) {
+    if (retired) return;
+    watch(w);
+    sendWindows();
+}
+
+function onWindowRemoved(w) {
+    const i = watched.indexOf(w);
+    if (i >= 0) watched.splice(i, 1);
 }
 
 workspace.windowList().forEach(watch);
-workspace.windowAdded.connect(function (w) {
-    watch(w);
-    sendWindows();
-});
+workspace.windowAdded.connect(onWindowAdded);
+workspace.windowRemoved.connect(onWindowRemoved);
 workspace.windowRemoved.connect(sendWindows);
 workspace.windowActivated.connect(sendWindows);
 workspace.cursorPosChanged.connect(sendCursor);

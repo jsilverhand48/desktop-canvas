@@ -10,8 +10,10 @@
 //       show it in an ordinary window instead (previews, debugging with the
 //       pointer); closing the window ends the helper
 //   desktop-canvas-scene --screenshot FILE [--size WxH] [--frames N]
-//                        [--device NAME] WALLPAPER_DIR
-//       headless: render on an EGL device and write a PNG
+//                        [--device NAME] [--pointer X,Y] WALLPAPER_DIR
+//       headless: render on an EGL device and write a PNG; --pointer puts
+//       the cursor at X,Y (fractions of the image, 0,0 top left) for
+//       pointer driven effects such as X-ray reveals
 //   desktop-canvas-scene --check WALLPAPER_DIR
 //       print the support report as JSON and exit (0 supported, 3 not);
 //       see scene/model/README.md section 9
@@ -51,6 +53,8 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -208,6 +212,8 @@ int main(int argc, char** argv) {
     app.add_option("--size", size, "Screenshot size WxH");
     app.add_option("--frames", frames, "Screenshot frames to render")->check(CLI::Range(1, 10000));
     app.add_option("--device", device, "EGL device for --screenshot (index or name)");
+    std::string pointerAt;
+    app.add_option("--pointer", pointerAt, "X,Y: cursor for --screenshot, fractions of the image");
     app.add_flag("--list-devices", listDevices, "List EGL devices and exit");
     app.add_flag("--no-sandbox", noSandbox, "Do not apply the Landlock sandbox");
     app.add_flag("--gl-debug", glDebug, "Create a GL debug context");
@@ -341,6 +347,16 @@ int main(int argc, char** argv) {
         if (!parseSize(size, width, height)) {
             std::cerr << "desktop-canvas-scene: bad --size '" << size << "'\n";
             return helper::kExitUsage;
+        }
+        if (!pointerAt.empty()) {
+            double px = 0, py = 0;
+            char tail = 0;
+            if (std::sscanf(pointerAt.c_str(), "%lf,%lf%c", &px, &py, &tail) != 2 ||
+                !std::isfinite(px) || !std::isfinite(py)) {
+                std::cerr << "desktop-canvas-scene: bad --pointer '" << pointerAt << "'\n";
+                return helper::kExitUsage;
+            }
+            renderer.setPointer("", px * width, py * height);
         }
         EglContext egl;
         if (!egl.initDevice(device, glOptions(glDebug))) return 1;

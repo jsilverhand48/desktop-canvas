@@ -84,7 +84,8 @@ daemon's KDE bridge (config `kde_bridge`, on by default):
   Presses on empty desktop (not on an icon or a desktop widget) and their
   releases, plus wheel turns, are sent to the daemon over the session bus
   (`Input` on the bridge, accepted only from plasmashell) and replayed in
-  the web helper, which makes buttons in interactive web wallpapers work.
+  the web helper, which makes buttons in interactive web wallpapers work,
+  and in the scene helper (left button: script cursor events).
 
 Caveats: a click on empty desktop reaches both Plasma and the wallpaper
 (Plasma deselects icons, the wallpaper sees a click), right clicks also

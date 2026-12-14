@@ -110,7 +110,8 @@ void NativeRenderer::render(int width, int height) {
     }
     if (pointer_[0] >= 0)
         renderer_->setPointer(float(pointer_[0] / width), float(pointer_[1] / height));
-    renderer_->setPointerDown(leftDown_);
+    renderer_->setPointerDown(leftDown_ || pressLatched_);
+    pressLatched_ = false;
     renderer_->render(width, height);
 }
 
@@ -121,7 +122,9 @@ void NativeRenderer::setPointer(const std::string& /*output*/, double x, double 
 
 void NativeRenderer::setPointerButton(const std::string& /*output*/, uint32_t button, bool pressed) {
     constexpr uint32_t kButtonLeft = 272;  // BTN_LEFT, linux/input-event-codes.h
-    if (button == kButtonLeft) leftDown_ = pressed;
+    if (button != kButtonLeft) return;
+    leftDown_ = pressed;
+    if (pressed) pressLatched_ = true;
 }
 
 void NativeRenderer::setProperty(const std::string& name, const std::string& value) {

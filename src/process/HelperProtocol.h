@@ -15,6 +15,12 @@
 //   {"type":"volume","volume":0..100}
 //   {"type":"pointer","output":"DP-1","x":12.5,"y":40}
 //       output local logical coordinates; only the latest position matters
+//   {"type":"input","output":"DP-1","kind":"press"|"release","x":..,"y":..,
+//    "button":1}
+//       a click the helper cannot see itself (the Plasma desktop surface
+//       takes it; input/PointerInput.h), button bits as Qt::MouseButton;
+//       scenes use the left button (script cursor events). Also
+//       "kind":"wheel" with "dx","dy" (ignored by scenes today)
 //   {"type":"props","values":{"name":"text value",...}}
 //       user property overrides, values in --set-property text form
 //   {"type":"covered","output":"DP-1","covered":true}

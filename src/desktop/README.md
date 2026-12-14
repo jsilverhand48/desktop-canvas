@@ -16,8 +16,17 @@ doing, and Plasma specifics. Part of the `canvas_daemon` library.
   with `Cursor(s)`, `Windows(s)` and `Input(s)`). On Plasma Wayland, with config
   `kde_bridge` on, main.cpp starts it and it loads the KWin script
   generated from `data/kwin/desktop-canvas-bridge.js.in` through
-  `org.kde.KWin /Scripting` (unloading a stale copy first), runs it, loads
-  it again when KWin restarts, and unloads it on exit. The script reports
+  `org.kde.KWin /Scripting` (unloading a stale copy first), starts it with
+  `Scripting.start()`, loads it again when KWin restarts, and unloads it on
+  exit. Each load uses a copy stamped with a fresh random token
+  (`$XDG_RUNTIME_DIR/desktop-canvas/kwin-bridge.js`); the script prefixes
+  every call with it, the bridge answers "ok" to the current token and
+  "stale" to any other (ignoring the payload), and a stale copy disconnects
+  all its handlers. A copy that has not called within 5 s is reloaded once.
+  Why: `Script<id>.run` can reach a dead object on Plasma 6.8 (the new
+  script stayed loaded but idle, so the cursor only moved on clicks), and
+  copies left by earlier runs kept running, about 16 of them answering
+  every cursor move at once once something started them. The script reports
   the cursor in global logical coordinates (KWin knows it even while the
   Plasma desktop surface takes the pointer) and the fullscreen windows. Only
   calls from KWin's own bus connection are accepted for those. The cursor
@@ -28,8 +37,9 @@ doing, and Plasma specifics. Part of the `canvas_daemon` library.
   reported by the `org.desktopcanvas.transparent` wallpaper plugin
   (packaging/plasma) and accepted only from plasmashell's bus connection
   (owner of `org.kde.plasmashell`, tracked through NameOwnerChanged); they
-  reach the web helper through `InstanceManager::pointerInput`, which is
-  what makes buttons in interactive web wallpapers clickable on Plasma.
+  reach the web and scene helpers through `InstanceManager::pointerInput`,
+  which is what makes buttons in interactive web wallpapers and clickable
+  scene layers work on Plasma.
   `desktop-canvas --probe-kde-bridge N` runs only the bridge for N seconds
   and prints what KWin reports.
 - `MprisWatcher` (also `CANVAS_HAVE_SDBUS`): media players over MPRIS for

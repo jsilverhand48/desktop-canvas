@@ -18,6 +18,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
 
 #include <nlohmann/json.hpp>
 
@@ -153,12 +156,29 @@ bool KdeBridge::parseInput(const std::string& text, PointerInput& out) {
     return true;
 }
 
+bool KdeBridge::splitToken(const std::string& text, const std::string& token,
+                           std::string& rest) {
+    if (token.empty() || text.size() <= token.size() ||
+        text.compare(0, token.size(), token) != 0 || text[token.size()] != ' ')
+        return false;
+    rest = text.substr(token.size() + 1);
+    return true;
+}
+
+std::string KdeBridge::stampScript(std::string script, const std::string& token) {
+    const std::string marker = kTokenMarker;
+    for (size_t at = script.find(marker); at != std::string::npos;
+         at = script.find(marker, at + token.size()))
+        script.replace(at, marker.size(), token);
+    return script;
+}
+
 const sd_bus_vtable* KdeBridge::vtable() {
     static const sd_bus_vtable table[] = {
         SD_BUS_VTABLE_START(0),
-        SD_BUS_METHOD("Cursor", "s", "", &KdeBridge::onCursor,
+        SD_BUS_METHOD("Cursor", "s", "s", &KdeBridge::onCursor,
                       SD_BUS_VTABLE_UNPRIVILEGED),
-        SD_BUS_METHOD("Windows", "s", "", &KdeBridge::onWindows,
+        SD_BUS_METHOD("Windows", "s", "s", &KdeBridge::onWindows,
                       SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("Input", "s", "", &KdeBridge::onInput,
                       SD_BUS_VTABLE_UNPRIVILEGED),
@@ -203,6 +223,8 @@ void KdeBridge::stop() {
     if (!bus_) return;
     if (timer_) loop_.cancelTimer(timer_);
     timer_ = 0;
+    if (verify_timer_) loop_.cancelTimer(verify_timer_);
+    verify_timer_ = 0;
     if (fd_ >= 0) loop_.removeFd(fd_);
     fd_ = -1;
     // Best effort: do not leave the script running in KWin.
@@ -216,6 +238,11 @@ void KdeBridge::stop() {
     object_slot_ = sd_bus_slot_unref(object_slot_);
     sd_bus_release_name(bus_, busName());
     bus_ = sd_bus_flush_close_unref(bus_);
+    if (!loaded_path_.empty()) {
+        std::error_code ec;
+        fs::remove(loaded_path_, ec);
+        loaded_path_.clear();
+    }
 }
 
 std::string KdeBridge::ownerOf(const char* name) {
@@ -272,6 +299,17 @@ int KdeBridge::onInput(sd_bus_message* m, void* data, sd_bus_error* error) {
     return sd_bus_reply_method_return(m, "");
 }
 
+bool KdeBridge::currentPayload(const char* text, std::string& payload) {
+    if (!text || !splitToken(text, token_, payload)) return false;
+    if (!token_seen_) {
+        token_seen_ = true;
+        reloads_ = 0;
+        if (verify_timer_) loop_.cancelTimer(verify_timer_);
+        verify_timer_ = 0;
+    }
+    return true;
+}
+
 int KdeBridge::onCursor(sd_bus_message* m, void* data, sd_bus_error* error) {
     auto* self = static_cast<KdeBridge*>(data);
     if (!self->fromKWin(m))
@@ -280,10 +318,11 @@ int KdeBridge::onCursor(sd_bus_message* m, void* data, sd_bus_error* error) {
     const char* text = nullptr;
     int r = sd_bus_message_read(m, "s", &text);
     if (r < 0) return r;
+    std::string payload;
+    if (!self->currentPayload(text, payload)) return sd_bus_reply_method_return(m, "s", "stale");
     double x = 0, y = 0;
-    if (text && parseCursor(text, x, y) && self->handlers_.cursor)
-        self->handlers_.cursor(x, y);
-    return sd_bus_reply_method_return(m, "");
+    if (parseCursor(payload, x, y) && self->handlers_.cursor) self->handlers_.cursor(x, y);
+    return sd_bus_reply_method_return(m, "s", "ok");
 }
 
 int KdeBridge::onWindows(sd_bus_message* m, void* data, sd_bus_error* error) {
@@ -294,8 +333,10 @@ int KdeBridge::onWindows(sd_bus_message* m, void* data, sd_bus_error* error) {
     const char* text = nullptr;
     int r = sd_bus_message_read(m, "s", &text);
     if (r < 0) return r;
-    if (text && self->handlers_.windows) self->handlers_.windows(parseWindows(text));
-    return sd_bus_reply_method_return(m, "");
+    std::string payload;
+    if (!self->currentPayload(text, payload)) return sd_bus_reply_method_return(m, "s", "stale");
+    if (self->handlers_.windows) self->handlers_.windows(parseWindows(payload));
+    return sd_bus_reply_method_return(m, "s", "ok");
 }
 
 int KdeBridge::onKWinOwner(sd_bus_message* m, void* data, sd_bus_error*) {
@@ -317,8 +358,70 @@ int KdeBridge::onKWinOwner(sd_bus_message* m, void* data, sd_bus_error*) {
     return 0;
 }
 
+std::string KdeBridge::writeStampedScript() {
+    std::ifstream in(script_path_, std::ios::binary);
+    if (!in) {
+        log::warn() << "KDE bridge: cannot read " << script_path_;
+        return {};
+    }
+    std::string script((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (script.find(kTokenMarker) == std::string::npos) {
+        log::warn() << "KDE bridge: " << script_path_
+                    << " has no token marker (an old install?); not loading it";
+        return {};
+    }
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    fs::path dir = fs::path(runtime && *runtime ? runtime : fs::temp_directory_path().c_str()) /
+                   "desktop-canvas";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    fs::permissions(dir, fs::perms::owner_all, fs::perm_options::replace, ec);
+    fs::path out = dir / "kwin-bridge.js";
+    fs::path tmp = dir / "kwin-bridge.js.tmp";
+    {
+        std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+        file << stampScript(std::move(script), token_);
+        if (!file) {
+            log::warn() << "KDE bridge: cannot write " << tmp.string();
+            return {};
+        }
+    }
+    fs::rename(tmp, out, ec);
+    if (ec) {
+        log::warn() << "KDE bridge: cannot write " << out.string() << ": " << ec.message();
+        return {};
+    }
+    return out.string();
+}
+
+void KdeBridge::armVerify() {
+    if (verify_timer_) loop_.cancelTimer(verify_timer_);
+    verify_timer_ = loop_.addTimer(kVerifyMs, [this] {
+        verify_timer_ = 0;
+        if (token_seen_ || !bus_) return;
+        if (reloads_ >= 1) {
+            log::warn() << "KDE bridge: the KWin script still does not report; no cursor "
+                           "or fullscreen windows from KWin";
+            return;
+        }
+        reloads_++;
+        log::warn() << "KDE bridge: the KWin script did not report within "
+                    << kVerifyMs << " ms; loading it again";
+        loadScript();
+    });
+}
+
 void KdeBridge::loadScript() {
     if (!bus_ || script_path_.empty()) return;
+    // A fresh token per load: every earlier copy still running in KWin is
+    // answered "stale" from now on and silences itself.
+    std::random_device random;
+    char token[33];
+    std::snprintf(token, sizeof token, "%08x%08x%08x%08x", random(), random(), random(), random());
+    token_ = token;
+    token_seen_ = false;
+    loaded_path_ = writeStampedScript();
+    if (loaded_path_.empty()) return;
     // Unload a copy a crashed daemon may have left, then load and run.
     sd_bus_call_method_async(bus_, nullptr, "org.kde.KWin", "/Scripting",
                              "org.kde.kwin.Scripting", "unloadScript",
@@ -330,7 +433,7 @@ int KdeBridge::onUnloaded(sd_bus_message*, void* data, sd_bus_error*) {
     sd_bus_call_method_async(self->bus_, nullptr, "org.kde.KWin", "/Scripting",
                              "org.kde.kwin.Scripting", "loadScript",
                              &KdeBridge::onLoaded, self, "ss",
-                             self->script_path_.c_str(), kScriptName);
+                             self->loaded_path_.c_str(), kScriptName);
     return 0;
 }
 
@@ -347,14 +450,20 @@ int KdeBridge::onLoaded(sd_bus_message* m, void* data, sd_bus_error*) {
         log::warn() << "KDE bridge: KWin refused " << self->script_path_;
         return 0;
     }
-    std::string path = "/Scripting/Script" + std::to_string(id);
-    sd_bus_call_method_async(self->bus_, nullptr, "org.kde.KWin", path.c_str(),
-                             "org.kde.kwin.Script", "run", &KdeBridge::onRun,
+    // Scripting.start() runs every loaded script that is not running yet.
+    // Calling run on /Scripting/Script<id> is not reliable: KWin can hand
+    // out an id whose object path still belongs to an earlier, unloaded
+    // script, and the call then reaches that dead object while the new
+    // script stays loaded but never runs (seen on Plasma 6.8: no cursor
+    // updates at all until a daemon restart happened to get a fresh id).
+    sd_bus_call_method_async(self->bus_, nullptr, "org.kde.KWin", "/Scripting",
+                             "org.kde.kwin.Scripting", "start", &KdeBridge::onRun,
                              self, "");
     return 0;
 }
 
-int KdeBridge::onRun(sd_bus_message* m, void*, sd_bus_error*) {
+int KdeBridge::onRun(sd_bus_message* m, void* data, sd_bus_error*) {
+    static_cast<KdeBridge*>(data)->armVerify();
     if (sd_bus_message_is_method_error(m, nullptr)) {
         const sd_bus_error* e = sd_bus_message_get_error(m);
         log::warn() << "KDE bridge: KWin could not run the script: "

@@ -194,6 +194,17 @@ files, 471 package files) [asset; corpus], and both fill the target only
 this way. `g_EffectModelViewProjectionMatrix` maps that quad onto the
 screen where the layer is [asset: effectcomposebackground.vert], and
 `g_ModelMatrix`/`g_EffectModelMatrix` onto the scene.
+`g_ModelViewProjectionMatrixInverse` is not the inverse of that identity
+there: pointer effects unproject the screen space cursor with it, then
+divide by `g_Texture0Resolution.xy` and expect the layer's centered texel
+space (-0.5..0.5 of the layer, y up) [package: effects/xray.vert, also
+the workshop chromatic_aberration and hue_shift copies]. So base and
+effect passes get the inverse of the layer's on-screen model view
+projection in GL clip convention (y up), i.e. without the frame's
+internal top-row-first Y flip; draws straight to the screen keep the
+plain inverse of their own matrix. Verified on 2164394410: the reveal
+sits under the cursor at every position [render check]. Newer xray
+copies use `g_EffectTextureProjectionMatrixInverse` instead (section 5).
 
 Layer composites: `_rt_imageLayerComposite_<id>_a` and `_b` name image
 layer `<id>`'s two composite buffers [corpus: 67 distinct names in 46
@@ -301,8 +312,17 @@ gives.
 
 Engine uniforms set for every pass: the matrices of section 3 (and
 `g_LayerModelMatrix`, the layer's model matrix;
-`g_EffectTextureProjectionMatrix`, clip space to texture coordinates of
-the effect quad, and its inverse), the time values of section 8,
+`g_EffectTextureProjectionMatrix` and its inverse: in a layer's base and
+effect passes, the layer's own clip space (-1..1 over the layer, y up)
+onto screen clip space (y up), so the inverse takes the screen cursor
+`g_PointerPosition * 2 - 1` (y flipped) into the layer [package: the newer
+effects/xray.vert multiplies that by 0.5 and subtracts it from the y-up
+texture coordinate; fluidsimulation_vorticity and the workshop
+iris_movement do the same; depthparallax only uses the normalized axis
+directions of the inverse, unchanged for unrotated layers]; elsewhere
+clip space to texture coordinates of the quad. Verified on 2523282368:
+the reveal sits under the cursor [render check]. Before, the constant
+clip-to-texture matrix put the cursor off by up to half a layer), the time values of section 8,
 `g_Texture<n>Resolution`, `g_Screen` (frame width, height, aspect),
 `g_TexelSize` (1 / frame size) and `g_TexelSizeHalf`, the pointer and
 parallax values of section 11, the audio spectra (zeros until phase P7),

@@ -36,7 +36,10 @@ desktop-canvas-web.
   per output coverage by fullscreen windows are live messages (pointer
   coalesced to one update per 16 ms); state is re-sent after every hello,
   so respawned helpers pick it up. `Launch::disableMouse` (config
-  `scene.disable_mouse`) keeps the pointer to itself. `Launch::span` adds `--span`;
+  `scene.disable_mouse`) keeps the pointer to itself. Desktop clicks
+  (`pointerInput`, from the KDE bridge) go out at once as "input"
+  messages, after dropping any pending move for that output, and are kept
+  back with `disableMouse` too. `Launch::span` adds `--span`;
   `Launch::audioFd` hands the spectrum memory over with `--audio-fd 4`,
   and `setOnAudioDemand` reports whether the helper needs the capture
   (its scene reads audio and it runs unpaused; false on exit and stop).

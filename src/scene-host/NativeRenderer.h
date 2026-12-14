@@ -78,6 +78,10 @@ private:
     double elapsed_ = 0;  // time advanced before the engine existed
     double pointer_[2] = {-1, -1};
     bool leftDown_ = false;
+    // A left press since the last frame: the next frame sees the button
+    // down even when the release came first, so a click shorter than a
+    // frame still reaches script cursor events.
+    bool pressLatched_ = false;
     bool muted_ = true, paused_ = false;
     int volume_ = 15;
     nlohmann::json media_;  // the latest media message, for a renderer made later

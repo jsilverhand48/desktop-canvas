@@ -240,6 +240,16 @@ void SceneHost::handleMessage(const std::string& data) {
         renderer_.setPointer(message->value("output", ""),
                              message->value("x", 0.0),
                              message->value("y", 0.0));
+    } else if (type == "input") {
+        // Desktop clicks the daemon forwards (Plasma); scenes only know
+        // the left button, and nothing about the wheel.
+        constexpr uint32_t kButtonLeft = 272;  // BTN_LEFT
+        const std::string kind = message->value("kind", "");
+        const std::string output = message->value("output", "");
+        if ((kind == "press" || kind == "release") && message->value("button", 0) == 1) {
+            renderer_.setPointer(output, message->value("x", 0.0), message->value("y", 0.0));
+            renderer_.setPointerButton(output, kButtonLeft, kind == "press");
+        }
     } else if (type == "media") {
         renderer_.setMedia(*message);
     } else if (type == "props") {

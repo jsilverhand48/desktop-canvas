@@ -52,7 +52,7 @@ public:
     virtual void setPointer(const std::string& /*output*/, double /*x*/,
                             double /*y*/) {}
     // A button press or release, or a wheel turn, on one of this instance's
-    // outputs (input/PointerInput.h). Only the web helper uses it today.
+    // outputs (input/PointerInput.h). Web and scene helpers use it.
     virtual void pointerInput(const PointerInput& /*event*/) {}
 
     // A fullscreen application covers (or uncovers) one of this instance's

@@ -641,6 +641,19 @@ struct SceneRenderer::Impl : ScriptHost {
         Mat4 mvp = Mat4::identity();
         Mat4 effectMvp = Mat4::identity();
         Mat4 model = Mat4::identity();
+        // g_ModelViewProjectionMatrixInverse when set, else mvp.inverse().
+        // Base and effect passes draw a clip space quad with an identity
+        // mvp, but pointer effects (xray) unproject the screen cursor with
+        // this inverse into the layer's centered pixel space, so there it is
+        // the inverse of the layer's on-screen MVP without the frame's
+        // internal Y flip (section 3).
+        Mat4 mvpInverse = Mat4::identity();
+        bool hasMvpInverse = false;
+        // g_EffectTextureProjectionMatrix while hasMvpInverse: the layer's
+        // own clip space (-1..1 over the layer, y up) onto screen clip space
+        // (y up); its inverse takes the screen cursor into the layer
+        // (xray, fluid simulation and iris shaders: section 3).
+        Mat4 layerToScreen = Mat4::identity();
         Quad quad{};
         const Target* previous = nullptr;   // an effect's input
         // Buffers that replace slots (slot 0: an effect result; bloom levels).
@@ -2355,7 +2368,7 @@ struct SceneRenderer::Impl : ScriptHost {
         glUseProgram(p.id);
         const EngineLocations& e = p.engine;
         setMatrix(e.mvp, in.mvp);
-        if (e.mvpInverse >= 0) setMatrix(e.mvpInverse, in.mvp.inverse());
+        if (e.mvpInverse >= 0) setMatrix(e.mvpInverse, in.hasMvpInverse ? in.mvpInverse : in.mvp.inverse());
         setMatrix(e.effectMvp, in.effectMvp);
         if (e.effectMvpInverse >= 0) setMatrix(e.effectMvpInverse, in.effectMvp.inverse());
         setMatrix(e.model, in.model);
@@ -2410,10 +2423,16 @@ struct SceneRenderer::Impl : ScriptHost {
         if (e.viewUp >= 0) glUniform3f(e.viewUp, 0, 1, 0);
         setMatrix(e.layerModel, in.layerModel);
         if (e.textureProjection >= 0 || e.textureProjectionInverse >= 0) {
-            // Clip space of the effect quad to its texture coordinates.
-            const Mat4 toTexture = Mat4::translate(0.5f, 0.5f, 0) * Mat4::scale(0.5f, 0.5f, 1);
-            setMatrix(e.textureProjection, toTexture);
-            setMatrix(e.textureProjectionInverse, toTexture.inverse());
+            if (in.hasMvpInverse) {
+                setMatrix(e.textureProjection, in.layerToScreen);
+                setMatrix(e.textureProjectionInverse, in.layerToScreen.inverse());
+            } else {
+                // Not drawing a layer's buffer: clip space of the quad to its
+                // texture coordinates.
+                const Mat4 toTexture = Mat4::translate(0.5f, 0.5f, 0) * Mat4::scale(0.5f, 0.5f, 1);
+                setMatrix(e.textureProjection, toTexture);
+                setMatrix(e.textureProjectionInverse, toTexture.inverse());
+            }
         }
         const ImageLayer* image = in.object && in.object->image ? &*in.object->image : nullptr;
         const TextLayer* textLayer = in.object && in.object->text ? &*in.object->text : nullptr;
@@ -2901,6 +2920,16 @@ struct SceneRenderer::Impl : ScriptHost {
                                                                   -10000, 10000);
         const Mat4 fromClip = targetMvp.inverse();
         const Quad onScreen = fullscreen ? clipQuad() : layerQuad(rect, 1, 1);
+        // What shaders get as g_ModelViewProjectionMatrixInverse in base and
+        // effect passes: screen clip space (y up, GL convention, as the
+        // shaders' pointer math assumes) back to the layer's centered pixel
+        // space. screenMvp carries the frame's internal Y flip (top row
+        // first), which shaders must not see, so it is undone first.
+        const Mat4 shaderMvpInverse = (flipY() * screenMvp).inverse();
+        // The layer's clip space (y up) onto the screen's (y up): fromClip
+        // takes the buffer's top-row-first clip space to the layer, so a Y
+        // flip on each side turns both into GL convention.
+        const Mat4 layerToScreen = flipY() * screenMvp * fromClip * flipY();
 
         const Target* input = pool.acquire(bw, bh, frameFormat, generation);
         clearTarget(*input);
@@ -2908,6 +2937,9 @@ struct SceneRenderer::Impl : ScriptHost {
         in.mvp = Mat4::identity();
         in.effectMvp = screenMvp * fromClip;
         in.model = model * fromClip;
+        in.mvpInverse = shaderMvpInverse;
+        in.layerToScreen = layerToScreen;
+        in.hasMvpInverse = true;
         switch (layer.kind) {
             case LayerKind::Text:
             case LayerKind::Image: {
@@ -2931,6 +2963,7 @@ struct SceneRenderer::Impl : ScriptHost {
                 in.effectMvp = screenMvp;
                 in.model = model;
                 in.quad = onScreen;
+                in.hasMvpInverse = false;  // drawn on screen: plain inverse
                 for (const Pass& pass : layer.passes) drawPass(pass, in);
                 break;
         }
@@ -2938,6 +2971,9 @@ struct SceneRenderer::Impl : ScriptHost {
         in.mvp = Mat4::identity();
         in.effectMvp = screenMvp * fromClip;
         in.model = model * fromClip;
+        in.mvpInverse = shaderMvpInverse;
+        in.layerToScreen = layerToScreen;
+        in.hasMvpInverse = true;
         in.quad = clipQuad();
         for (EffectRun* run : active) {
             const Target* output = pool.acquire(bw, bh, frameFormat, generation);
@@ -2950,6 +2986,7 @@ struct SceneRenderer::Impl : ScriptHost {
         in.previous = nullptr;
         in.named = nullptr;
         in.white = false;
+        in.hasMvpInverse = false;
         in.effectMvp = screenMvp;
         in.model = model;
         if (shown) {

@@ -80,6 +80,9 @@ public:
     void setMuted(bool muted) override;
     bool setVolume(int percent) override;  // always live
     void setPointer(const std::string& output, double x, double y) override;
+    // Sent as "input" at once, after any pending pointer position
+    // (dropped with scene.disable_mouse, like the pointer).
+    void pointerInput(const PointerInput& event) override;
     // Sent as "covered"; the helper stops presenting on covered outputs.
     void setCovered(const std::string& output, bool covered) override;
     // Sent as "media"; the latest is re-sent after every hello.

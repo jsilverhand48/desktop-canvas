@@ -8,7 +8,8 @@
 // org.desktopcanvas.transparent), which watches clicks on the empty desktop
 // and reports them over the KDE bridge (desktop/KdeBridge, method Input).
 // Consumers: WallpaperInstance::pointerInput; the web helper turns them back
-// into Qt mouse events (src/web-helper).
+// into Qt mouse events (src/web-helper), the scene helper turns left clicks
+// into script cursor events (src/scene-host).
 #pragma once
 
 #include <string>

@@ -234,6 +234,24 @@ void SceneHelperInstance::setPointer(const std::string& output, double x,
     });
 }
 
+void SceneHelperInstance::pointerInput(const PointerInput& event) {
+    if (launch_.disableMouse || !channel_) return;
+    // The click position must not be overtaken by a stale pending move.
+    pointer_.erase(event.output);
+    nlohmann::json message{{"type", "input"},
+                           {"output", event.output},
+                           {"kind", toString(event.kind)},
+                           {"x", event.x},
+                           {"y", event.y}};
+    if (event.kind == PointerInput::Kind::Wheel) {
+        message["dx"] = event.dx;
+        message["dy"] = event.dy;
+    } else {
+        message["button"] = event.button;
+    }
+    send(message);
+}
+
 void SceneHelperInstance::flushPointer() {
     for (const auto& [output, xy] : pointer_)
         send({{"type", "pointer"},
