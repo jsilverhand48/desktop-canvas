@@ -96,5 +96,7 @@ if ! script_loaded; then
 fi
 
 echo "Done. Desktop icons now render above desktop-canvas wallpapers."
-echo "Note: mouse interaction with wallpapers is intercepted by the"
-echo "desktop containment; scene parallax will not receive pointer input."
+echo "Pointer input reaches wallpapers through the desktop-canvas KDE bridge:"
+echo "the cursor via its KWin script, clicks on empty desktop via this plugin."
+echo "Restart plasmashell if it was running an older copy of the plugin:"
+echo "  systemctl --user restart plasma-plasmashell"

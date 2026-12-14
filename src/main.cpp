@@ -264,7 +264,8 @@ int runDaemon(Config& config) {
 
     // Fullscreen pause, and the cursor under the Plasma desktop icons: the
     // platform's own window list where it has one (X11, wlroots); on Plasma
-    // Wayland the KDE bridge supplies windows and the cursor.
+    // Wayland the KDE bridge supplies windows and the cursor, plus the clicks
+    // on the empty desktop that interactive (web) wallpapers need.
     bool platformToplevels = platform->watchToplevels(
         [&manager](const std::vector<ToplevelInfo>& windows) {
             manager.setToplevels(windows);
@@ -278,7 +279,10 @@ int runDaemon(Config& config) {
                 [&manager](double x, double y) { manager.pointerAtGlobal(x, y); },
                 [&manager, platformToplevels](std::vector<ToplevelInfo> windows) {
                     if (!platformToplevels) manager.setToplevels(std::move(windows));
-                }});
+                },
+                // Clicks and wheel on the empty Plasma desktop, from the
+                // org.desktopcanvas.transparent wallpaper plugin.
+                [&manager](const PointerInput& event) { manager.pointerInput(event); }});
         std::string script = KdeBridge::findScript();
         if (script.empty()) {
             log::warn() << "KDE bridge script not found: no fullscreen pause "

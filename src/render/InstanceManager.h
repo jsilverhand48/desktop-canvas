@@ -43,6 +43,7 @@
 
 #include "config/Config.h"
 #include "display/Platform.h"
+#include "input/PointerInput.h"
 #include "source/WallpaperInfo.h"
 
 namespace canvas {
@@ -158,6 +159,10 @@ public:
     // Global logical cursor position (the KDE bridge reports it): routed to
     // the instance on the output under it, in output local coordinates.
     void pointerAtGlobal(double x, double y);
+    // A click or wheel turn on an output (the KDE bridge reports those the
+    // Plasma desktop surface takes): routed to the instance on that output.
+    // Dropped while that instance is paused (it would not render the result).
+    void pointerInput(const PointerInput& event);
 
     // Status for IPC: output -> wallpaper id currently running.
     std::map<std::string, std::string> running() const;

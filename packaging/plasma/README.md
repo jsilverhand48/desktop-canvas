@@ -68,12 +68,30 @@ Two pieces:
 window rule. It needs no plasmashell or session restart. Revert
 instructions are in the script header.
 
-## Tradeoff
+## Pointer input for wallpapers
 
 With the containment above the wallpaper, pointer input goes to the desktop
-(icons, right click menu) and not to the wallpaper, so scene mouse parallax
-does not react on Plasma. This is inherent: whichever surface is on top
-receives the input.
+(icons, right click menu) and not to the wallpaper: whichever surface is on
+top receives the input. Two pieces route it on anyway, both needing the
+daemon's KDE bridge (config `kde_bridge`, on by default):
+
+- The cursor position: the bridge's KWin script reports it (scene parallax
+  and hover in web wallpapers).
+- Clicks and wheel turns: the transparent wallpaper plugin adds an overlay
+  item on top of the whole desktop window that carries only passive pointer
+  handlers. A passive grab never stops an event from reaching Folder View,
+  so icons, rubber band selection and the context menu behave as before.
+  Presses on empty desktop (not on an icon or a desktop widget) and their
+  releases, plus wheel turns, are sent to the daemon over the session bus
+  (`Input` on the bridge, accepted only from plasmashell) and replayed in
+  the web helper, which makes buttons in interactive web wallpapers work.
+
+Caveats: a click on empty desktop reaches both Plasma and the wallpaper
+(Plasma deselects icons, the wallpaper sees a click), right clicks also
+open Plasma's desktop menu, the overlay's wheel handler keeps wheel turns
+from Plasma's own desktop wheel actions, and keyboard input is not
+forwarded. After changing the plugin, plasmashell must reload it
+(`systemctl --user restart plasma-plasmashell`).
 
 ## Debugging
 

@@ -17,6 +17,8 @@
 
 #include <string>
 
+#include "input/PointerInput.h"
+
 namespace canvas {
 
 class WallpaperInstance {
@@ -49,6 +51,9 @@ public:
     // Backends that do not use input ignore it.
     virtual void setPointer(const std::string& /*output*/, double /*x*/,
                             double /*y*/) {}
+    // A button press or release, or a wheel turn, on one of this instance's
+    // outputs (input/PointerInput.h). Only the web helper uses it today.
+    virtual void pointerInput(const PointerInput& /*event*/) {}
 
     // A fullscreen application covers (or uncovers) one of this instance's
     // outputs. InstanceManager already pauses an instance whose outputs are

@@ -15,6 +15,7 @@
 #include "process/ChildSupervisor.h"
 #include "process/ExternalProcessInstance.h"
 #include "process/HelperLocator.h"
+#include "process/HelperProtocol.h"
 #include "process/SceneHelperInstance.h"
 #include "render/WallpaperInstance.h"
 #include "source/SceneOptions.h"
@@ -220,11 +221,14 @@ void InstanceManager::startInstance(const std::vector<std::string>& group,
             std::string project = (info.dir / "project.json").string();
             std::string output = outputName;
             bool wayland = platform_ && platform_->isWayland();
+            // --control-fd: the pointer and the desktop clicks the KDE
+            // bridge reports (ExternalProcessInstance.h).
             instance = std::make_shared<ExternalProcessInstance>(
-                supervisor_, "web:" + outputName, outputName, info.id, muted,
+                loop_, supervisor_, "web:" + outputName, outputName, info.id, muted,
                 [helper, url, project, output, geometry, wayland](bool m) {
-                    std::vector<std::string> argv{helper, "--url", url,
-                                                  "--project", project};
+                    std::vector<std::string> argv{
+                        helper, "--url", url, "--project", project, "--control-fd",
+                        std::to_string(helper::kControlFd)};
                     if (wayland) {
                         argv.push_back("--output");
                         argv.push_back(output);
@@ -489,6 +493,14 @@ void InstanceManager::pointerAtGlobal(double x, double y) {
     if (it != slots_.end() && it->second.instance)
         it->second.instance->setPointer(output->name, x - output->x,
                                         y - output->y);
+}
+
+void InstanceManager::pointerInput(const PointerInput& event) {
+    auto it = slots_.find(event.output);
+    if (it == slots_.end() || !it->second.instance) return;
+    auto applied = pauseApplied_.find(it->second.instance.get());
+    if (applied != pauseApplied_.end() && applied->second) return;
+    it->second.instance->pointerInput(event);
 }
 
 void InstanceManager::resumeAll() {

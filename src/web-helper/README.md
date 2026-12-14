@@ -32,6 +32,21 @@ Chromium runs with --allow-file-access-from-files and autoplay enabled so
 file:// wallpapers load their assets and media. The context menu is
 suppressed (a wallpaper must never spawn popups over the desktop).
 
+Pointer input: where nothing covers the background layer the surface gets
+real pointer events. On Plasma the desktop surface with the icons sits
+above it and takes them, so the daemon forwards them over a control channel
+(`--control-fd`, SOCK_SEQPACKET, one JSON object per datagram, messages in
+process/ExternalProcessInstance.h): the cursor from the KDE bridge's KWin
+script as "pointer", clicks and wheel turns on the empty desktop (from the
+packaging/plasma wallpaper plugin) as "input". `ForwardedPointer` replays
+them as QMouseEvent / QWheelEvent on the view, adding the double click
+Qt's own input path would synthesize, so pages see normal hover, mousedown,
+mouseup, click, dblclick, contextmenu and wheel events. Malformed messages,
+unknown buttons and releases without a press are ignored; end of file on
+the channel quits the helper. Keyboard input is not forwarded (the
+surface never takes keyboard focus). `claude_tests/web_input_check.py`
+exercises this path offscreen.
+
 Limitation: no audio spectrum data is fed to wallpapers yet, so purely
 audio reactive wallpapers (visualizers) render their static state.
 

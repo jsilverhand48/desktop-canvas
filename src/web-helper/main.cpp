@@ -20,21 +20,47 @@
 // JS hooks (wallpaperRegisterAudioListener etc.) as inert stubs and fires
 // applyUserProperties({}) after load.
 //
+// Pointer input (interactive wallpapers): where the surface itself gets
+// pointer events (compositors with nothing above the background layer) Qt
+// delivers them as usual. On Plasma the desktop surface with the icons sits
+// above it and takes them, so the daemon forwards the pointer over the
+// control channel given with --control-fd (a SOCK_SEQPACKET socket, one
+// JSON object per datagram, see process/ExternalProcessInstance.h):
+// "pointer" moves the cursor, "input" presses or releases a button or turns
+// the wheel. ForwardedPointer replays them as QMouseEvent / QWheelEvent on
+// the view, synthesizing the double click Qt would, so pages see ordinary
+// hover, click, dblclick, drag and wheel events. End of file on the channel
+// (the daemon went away) quits the helper.
+//
 // Usage:
 //   desktop-canvas-web --url file:///path/index.html
 //       [--output DP-1 | --geometry 0x0x1920x1080] [--unmuted]
+//       [--project /path/project.json] [--control-fd 3]
 #include <QCommandLineParser>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMouseEvent>
+#include <QPointingDevice>
 #include <QQmlContext>
 #include <QQuickView>
 #include <QScreen>
+#include <QSocketNotifier>
+#include <QStyleHints>
 #include <QTemporaryFile>
 #include <QUrl>
+#include <QWheelEvent>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cmath>
+#include <memory>
 
 #ifdef HAVE_LAYER_SHELL_QT
 #include <LayerShellQt/shell.h>
@@ -106,6 +132,132 @@ QString loadProperties(const QString& projectPath) {
         QJsonDocument(out).toJson(QJsonDocument::Compact));
 }
 
+// Replays the pointer the daemon forwards over the control channel as Qt
+// events on the view (see the file comment). Owns the channel fd.
+class ForwardedPointer : public QObject {
+public:
+    ForwardedPointer(QQuickView& view, int fd) : view_(view), fd_(fd) {
+        notifier_ = new QSocketNotifier(fd_, QSocketNotifier::Read, this);
+        connect(notifier_, &QSocketNotifier::activated, this,
+                [this] { readAll(); });
+        clickTimer_.invalidate();
+    }
+    ~ForwardedPointer() override { ::close(fd_); }
+
+private:
+    static constexpr int kMaxMessage = 64 * 1024;
+
+    void readAll() {
+        QByteArray buffer(kMaxMessage, Qt::Uninitialized);
+        for (;;) {
+            ssize_t n = ::recv(fd_, buffer.data(), buffer.size(), MSG_DONTWAIT);
+            if (n > 0) {
+                handle(QByteArray::fromRawData(buffer.constData(), n));
+                continue;
+            }
+            if (n < 0 && (errno == EINTR)) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+            // End of file or a hard error: the daemon is gone.
+            notifier_->setEnabled(false);
+            QCoreApplication::quit();
+            return;
+        }
+    }
+
+    void handle(const QByteArray& data) {
+        const auto doc = QJsonDocument::fromJson(data);
+        if (!doc.isObject()) return;
+        const auto msg = doc.object();
+        const QString type = msg["type"].toString();
+        const double x = msg["x"].toDouble(NAN);
+        const double y = msg["y"].toDouble(NAN);
+        if (!std::isfinite(x) || !std::isfinite(y)) return;
+        const QPointF pos(x, y);
+        if (type == QLatin1String("pointer")) {
+            move(pos);
+        } else if (type == QLatin1String("input")) {
+            const QString kind = msg["kind"].toString();
+            if (kind == QLatin1String("press") || kind == QLatin1String("release")) {
+                const int bit = msg["button"].toInt();
+                if (bit != Qt::LeftButton && bit != Qt::RightButton &&
+                    bit != Qt::MiddleButton && bit != Qt::BackButton &&
+                    bit != Qt::ForwardButton)
+                    return;
+                const auto button = static_cast<Qt::MouseButton>(bit);
+                if (kind == QLatin1String("press"))
+                    press(pos, button);
+                else
+                    release(pos, button);
+            } else if (kind == QLatin1String("wheel")) {
+                wheel(pos, msg["dx"].toDouble(), msg["dy"].toDouble());
+            }
+        }
+    }
+
+    void sendMouse(QEvent::Type type, const QPointF& pos, Qt::MouseButton button) {
+        QMouseEvent event(type, pos, pos, view_.mapToGlobal(pos), button, buttons_,
+                          Qt::NoModifier, QPointingDevice::primaryPointingDevice());
+        QCoreApplication::sendEvent(&view_, &event);
+    }
+
+    void move(const QPointF& pos) {
+        if (hasPos_ && pos == pos_) return;
+        pos_ = pos;
+        hasPos_ = true;
+        sendMouse(QEvent::MouseMove, pos, Qt::NoButton);
+    }
+
+    void press(const QPointF& pos, Qt::MouseButton button) {
+        move(pos);
+        if (buttons_ & button) return;  // already down: a lost release
+        buttons_ |= button;
+        sendMouse(QEvent::MouseButtonPress, pos, button);
+        // Qt's sequence for a double click: press, release, press,
+        // double click, release. The second press qualifies when it is the
+        // same button, soon enough and close enough to the first.
+        auto* hints = QGuiApplication::styleHints();
+        const bool doubleClick =
+            clickTimer_.isValid() && button == clickButton_ &&
+            clickTimer_.elapsed() < hints->mouseDoubleClickInterval() &&
+            (pos - clickPos_).manhattanLength() <= hints->mouseDoubleClickDistance();
+        if (doubleClick) {
+            sendMouse(QEvent::MouseButtonDblClick, pos, button);
+            clickTimer_.invalidate();  // a third press starts over
+        } else {
+            clickTimer_.start();
+            clickButton_ = button;
+            clickPos_ = pos;
+        }
+    }
+
+    void release(const QPointF& pos, Qt::MouseButton button) {
+        move(pos);
+        if (!(buttons_ & button)) return;  // never pressed here
+        buttons_ &= ~button;
+        sendMouse(QEvent::MouseButtonRelease, pos, button);
+    }
+
+    void wheel(const QPointF& pos, double dx, double dy) {
+        if (!std::isfinite(dx) || !std::isfinite(dy)) return;
+        move(pos);
+        QWheelEvent event(pos, view_.mapToGlobal(pos), QPoint(),
+                          QPoint(qRound(dx), qRound(dy)), buttons_, Qt::NoModifier,
+                          Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized,
+                          QPointingDevice::primaryPointingDevice());
+        QCoreApplication::sendEvent(&view_, &event);
+    }
+
+    QQuickView& view_;
+    int fd_;
+    QSocketNotifier* notifier_ = nullptr;
+    Qt::MouseButtons buttons_ = Qt::NoButton;
+    QPointF pos_;
+    bool hasPos_ = false;
+    QElapsedTimer clickTimer_;
+    Qt::MouseButton clickButton_ = Qt::NoButton;
+    QPointF clickPos_;
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -146,7 +298,10 @@ int main(int argc, char** argv) {
     parser.addOption(outputOpt);
     parser.addOption(geoOpt);
     parser.addOption(unmutedOpt);
+    QCommandLineOption controlOpt(
+        "control-fd", "Daemon control channel (forwarded pointer input)", "fd");
     parser.addOption(projectOpt);
+    parser.addOption(controlOpt);
     parser.process(app);
     if (!parser.isSet(urlOpt)) parser.showHelp(2);
 
@@ -215,5 +370,12 @@ int main(int argc, char** argv) {
         return 1;
     }
     view.show();
+
+    std::unique_ptr<ForwardedPointer> pointer;
+    if (parser.isSet(controlOpt)) {
+        bool ok = false;
+        const int fd = parser.value(controlOpt).toInt(&ok);
+        if (ok && fd >= 0) pointer = std::make_unique<ForwardedPointer>(view, fd);
+    }
     return app.exec();
 }

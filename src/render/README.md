@@ -46,7 +46,9 @@ Wallpaper instance orchestration and in-process backends.
   instances paused, uncovering resumes unless manually paused, an instance
   started on a covered output starts paused). `pointerAtGlobal` routes the
   KDE bridge's global cursor to the instance on the output under it, in
-  output local coordinates.
+  output local coordinates; `pointerInput` routes the bridge's desktop
+  clicks and wheel turns (input/PointerInput.h) to the instance on the
+  named output, dropping them while that instance is paused.
   Spans (config `spans`): before the usual grouping, a span whose outputs
   are all present and show the same mergeable scene becomes one group in
   config order, started as a span (`--span`);

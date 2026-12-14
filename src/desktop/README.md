@@ -13,15 +13,23 @@ doing, and Plasma specifics. Part of the `canvas_daemon` library.
   session bus service named after the app id
   (`io.github.jsilverhand48.DesktopCanvas`, object
   `/io/github/jsilverhand48/DesktopCanvas`, interface `...DesktopCanvas.Bridge`
-  with `Cursor(s)` and `Windows(s)`). On Plasma Wayland, with config
+  with `Cursor(s)`, `Windows(s)` and `Input(s)`). On Plasma Wayland, with config
   `kde_bridge` on, main.cpp starts it and it loads the KWin script
   generated from `data/kwin/desktop-canvas-bridge.js.in` through
   `org.kde.KWin /Scripting` (unloading a stale copy first), runs it, loads
   it again when KWin restarts, and unloads it on exit. The script reports
   the cursor in global logical coordinates (KWin knows it even while the
   Plasma desktop surface takes the pointer) and the fullscreen windows. Only
-  calls from KWin's own bus connection are accepted. The cursor reaches the
-  scene helper through `InstanceManager::pointerAtGlobal`.
+  calls from KWin's own bus connection are accepted for those. The cursor
+  reaches the scene and web helpers through `InstanceManager::pointerAtGlobal`.
+  `Input(s)` carries clicks and wheel turns on the empty desktop
+  (`parseInput`: `"<output> press|release <x> <y> <button>"` or
+  `"<output> wheel <x> <y> <dx> <dy>"`, output local logical pixels),
+  reported by the `org.desktopcanvas.transparent` wallpaper plugin
+  (packaging/plasma) and accepted only from plasmashell's bus connection
+  (owner of `org.kde.plasmashell`, tracked through NameOwnerChanged); they
+  reach the web helper through `InstanceManager::pointerInput`, which is
+  what makes buttons in interactive web wallpapers clickable on Plasma.
   `desktop-canvas --probe-kde-bridge N` runs only the bridge for N seconds
   and prints what KWin reports.
 - `MprisWatcher` (also `CANVAS_HAVE_SDBUS`): media players over MPRIS for

@@ -9,7 +9,7 @@ Supported wallpaper types:
 |---|---|---|
 | scene (scene.pkg) | supervised desktop-canvas-scene, the native renderer | images, effects, particles, text, scripts (QuickJS-ng), audio response, sound layers, puppets, lights and shape layers; all 210 scenes of the test library |
 | video (mp4 etc.) | in process via libmpv into a layer shell surface | hardware decoded when available |
-| web (HTML/JS) | supervised Qt6 WebEngine (Quick) child process | build with -DDESKTOP_CANVAS_WEB=ON; audio reactive visualizers render their static state (no spectrum feed yet) |
+| web (HTML/JS) | supervised Qt6 WebEngine (Quick) child process | build with -DDESKTOP_CANVAS_WEB=ON; audio reactive visualizers render their static state (no spectrum feed yet); on Plasma, clicks reach interactive web wallpapers through the KDE bridge and the packaging/plasma wallpaper plugin |
 | presets | not supported | items whose project.json has a "dependency" key |
 
 Audio from wallpapers is muted by default; unmute with

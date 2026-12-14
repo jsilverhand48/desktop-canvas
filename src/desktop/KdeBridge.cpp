@@ -11,6 +11,7 @@
 #include <systemd/sd-bus.h>
 #include <unistd.h>
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -112,12 +113,54 @@ bool KdeBridge::parseCursor(const std::string& text, double& x, double& y) {
     return std::isfinite(x) && std::isfinite(y);
 }
 
+bool KdeBridge::parseInput(const std::string& text, PointerInput& out) {
+    if (text.size() > 160) return false;
+    char output[65] = {0};
+    char kind[16] = {0};
+    double x = 0, y = 0, a = 0, b = 0;
+    char tail = 0;
+    int n = std::sscanf(text.c_str(), "%64s %15s %lf %lf %lf %lf %c", output, kind,
+                        &x, &y, &a, &b, &tail);
+    if (n < 5 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(a)) return false;
+    // Output names are connector names: letters, digits, '-', '_', '.'.
+    for (const char* c = output; *c; ++c)
+        if (!std::isalnum(static_cast<unsigned char>(*c)) && *c != '-' && *c != '_' &&
+            *c != '.')
+            return false;
+    PointerInput event;
+    event.output = output;
+    event.x = x;
+    event.y = y;
+    if (std::strcmp(kind, "press") == 0 || std::strcmp(kind, "release") == 0) {
+        if (n != 5 || a != std::floor(a)) return false;
+        int button = static_cast<int>(a);
+        if (button != PointerInput::kLeft && button != PointerInput::kRight &&
+            button != PointerInput::kMiddle && button != PointerInput::kBack &&
+            button != PointerInput::kForward)
+            return false;
+        event.kind = kind[0] == 'p' ? PointerInput::Kind::Press : PointerInput::Kind::Release;
+        event.button = button;
+    } else if (std::strcmp(kind, "wheel") == 0) {
+        if (n != 6 || !std::isfinite(b) || std::fabs(a) > 12000 || std::fabs(b) > 12000)
+            return false;
+        event.kind = PointerInput::Kind::Wheel;
+        event.dx = a;
+        event.dy = b;
+    } else {
+        return false;
+    }
+    out = std::move(event);
+    return true;
+}
+
 const sd_bus_vtable* KdeBridge::vtable() {
     static const sd_bus_vtable table[] = {
         SD_BUS_VTABLE_START(0),
         SD_BUS_METHOD("Cursor", "s", "", &KdeBridge::onCursor,
                       SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_METHOD("Windows", "s", "", &KdeBridge::onWindows,
+                      SD_BUS_VTABLE_UNPRIVILEGED),
+        SD_BUS_METHOD("Input", "s", "", &KdeBridge::onInput,
                       SD_BUS_VTABLE_UNPRIVILEGED),
         SD_BUS_VTABLE_END,
     };
@@ -175,21 +218,23 @@ void KdeBridge::stop() {
     bus_ = sd_bus_flush_close_unref(bus_);
 }
 
-void KdeBridge::refreshKWinOwner() {
-    owner_checked_ms_ = nowMs();
+std::string KdeBridge::ownerOf(const char* name) {
     sd_bus_error error = SD_BUS_ERROR_NULL;
     sd_bus_message* reply = nullptr;
     int r = sd_bus_call_method(bus_, "org.freedesktop.DBus",
                                "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                               "GetNameOwner", &error, &reply, "s",
-                               "org.kde.KWin");
+                               "GetNameOwner", &error, &reply, "s", name);
     const char* owner = nullptr;
-    if (r >= 0 && sd_bus_message_read(reply, "s", &owner) >= 0 && owner)
-        kwin_owner_ = owner;
-    else
-        kwin_owner_.clear();
+    std::string result;
+    if (r >= 0 && sd_bus_message_read(reply, "s", &owner) >= 0 && owner) result = owner;
     sd_bus_error_free(&error);
     sd_bus_message_unref(reply);
+    return result;
+}
+
+void KdeBridge::refreshKWinOwner() {
+    owner_checked_ms_ = nowMs();
+    kwin_owner_ = ownerOf("org.kde.KWin");
 }
 
 bool KdeBridge::fromKWin(sd_bus_message* m) {
@@ -199,6 +244,32 @@ bool KdeBridge::fromKWin(sd_bus_message* m) {
     // KWin may have restarted; look again, at most once a second.
     if (nowMs() - owner_checked_ms_ >= 1000) refreshKWinOwner();
     return !kwin_owner_.empty() && kwin_owner_ == sender;
+}
+
+bool KdeBridge::fromPlasmaShell(sd_bus_message* m) {
+    const char* sender = sd_bus_message_get_sender(m);
+    if (!sender) return false;
+    if (!plasma_owner_.empty() && plasma_owner_ == sender) return true;
+    // plasmashell restarts more often than KWin; look again, at most once a
+    // second, so a stranger cannot make every call a bus round trip.
+    if (nowMs() - plasma_checked_ms_ >= 1000) {
+        plasma_checked_ms_ = nowMs();
+        plasma_owner_ = ownerOf("org.kde.plasmashell");
+    }
+    return !plasma_owner_.empty() && plasma_owner_ == sender;
+}
+
+int KdeBridge::onInput(sd_bus_message* m, void* data, sd_bus_error* error) {
+    auto* self = static_cast<KdeBridge*>(data);
+    if (!self->fromPlasmaShell(m))
+        return sd_bus_error_set(error, SD_BUS_ERROR_ACCESS_DENIED,
+                                "only plasmashell may report desktop input");
+    const char* text = nullptr;
+    int r = sd_bus_message_read(m, "s", &text);
+    if (r < 0) return r;
+    PointerInput event;
+    if (text && parseInput(text, event) && self->handlers_.input) self->handlers_.input(event);
+    return sd_bus_reply_method_return(m, "");
 }
 
 int KdeBridge::onCursor(sd_bus_message* m, void* data, sd_bus_error* error) {
@@ -230,9 +301,14 @@ int KdeBridge::onWindows(sd_bus_message* m, void* data, sd_bus_error* error) {
 int KdeBridge::onKWinOwner(sd_bus_message* m, void* data, sd_bus_error*) {
     auto* self = static_cast<KdeBridge*>(data);
     const char *name = nullptr, *oldOwner = nullptr, *newOwner = nullptr;
-    if (sd_bus_message_read(m, "sss", &name, &oldOwner, &newOwner) < 0 || !name ||
-        std::strcmp(name, "org.kde.KWin") != 0)
+    if (sd_bus_message_read(m, "sss", &name, &oldOwner, &newOwner) < 0 || !name)
         return 0;
+    if (std::strcmp(name, "org.kde.plasmashell") == 0) {
+        self->plasma_owner_ = newOwner ? newOwner : "";
+        self->plasma_checked_ms_ = nowMs();
+        return 0;
+    }
+    if (std::strcmp(name, "org.kde.KWin") != 0) return 0;
     self->kwin_owner_ = newOwner ? newOwner : "";
     if (!self->kwin_owner_.empty()) {
         log::info() << "KDE bridge: KWin (re)appeared, loading the script";

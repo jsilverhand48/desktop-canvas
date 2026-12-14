@@ -13,3 +13,12 @@ Both paths deliver through Platform::setOnPointer to InstanceManager, which
 routes to the instance on that output (WallpaperInstance::setPointer).
 Scene helpers get the pointer this way too, unless config
 scene.disable_mouse is on.
+
+- `PointerInput.h` the button press / release and wheel events positions
+  cannot express (kind, output, output local position, one Qt style button
+  bit or angle deltas). On Plasma Wayland the desktop surface takes every
+  click, so the `org.desktopcanvas.transparent` wallpaper plugin reports
+  clicks on the empty desktop over the KDE bridge (desktop/KdeBridge
+  `Input`); InstanceManager::pointerInput hands them to
+  WallpaperInstance::pointerInput. The web helper replays them as Qt mouse
+  events; scene helpers ignore them for now.
