@@ -25,12 +25,15 @@ desktop-canvas-web.
   example DESKTOP_CANVAS_SCENE_PATH), next to the daemon binary, then PATH.
 - `ExternalProcessInstance` adapts a supervised web child to the
   WallpaperInstance interface. Mute changes restart the child because
-  mute is a command line flag there. Every spawn gets a one way control
-  channel (fd 3, `--control-fd`) carrying the pointer position (coalesced
+  mute is a command line flag there. Every spawn gets a control channel
+  (fd 3, `--control-fd`) carrying the pointer position (coalesced
   to one update per 16 ms) and button / wheel input
   (`{"type":"input",...}`, documented in the header); nothing is sent while
-  the child is SIGSTOPped. Pause and resume stay signals and the exit
-  policy stays RespawnAlways.
+  the child is SIGSTOPped. `setAudio()` hands the child the audio spectrum
+  memory as fd 4 (`--audio-fd`); the child's one message,
+  `{"type":"audio","wanted":bool}`, drives the spectrum demand (withdrawn
+  while paused, stopped or the channel is gone), as for scene helpers.
+  Pause and resume stay signals and the exit policy stays RespawnAlways.
 - `SceneHelperInstance` WallpaperInstance for desktop-canvas-scene, tagged
   `native:<first output>`. Pause, resume, mute, volume, pointer and
   per output coverage by fullscreen windows are live messages (pointer

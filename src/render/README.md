@@ -31,7 +31,13 @@ Wallpaper instance orchestration and in-process backends.
   same shared instance; any change to the group (an output switching
   wallpaper, appearing, or vanishing) restarts the whole group with the
   new split, and a crash blanks every output in it. pause/resume/mute act
-  once per instance. Video and web instances stay one per output. Helpers
+  once per instance. Video and web instances stay one per output. A
+  preset launches its base's payload (`WallpaperInfo::payloadDir()`) with
+  the preset's values under the user's pins: scenes get them as
+  `--set-property`, web helpers get `--preset` plus the user's pins and
+  random dropdown picks (scene.randomize_options, same rules as scenes)
+  as `--set-property`; web helpers also get the audio spectrum
+  (`--audio-fd`, demand per helper like scenes). Helpers
   run non-strict: features they lack are logged and the rest is shown; a
   helper that keeps crashing blacklists its wallpaper (`handleBroken`).
   Pause is remembered (`paused()`): instances started while paused (a

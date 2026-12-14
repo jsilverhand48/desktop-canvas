@@ -220,6 +220,7 @@ function card(item) {
       el('div', { class: 'card-title', text: item.title || item.id, title: item.title, onclick: () => openWallpaper(item.id) }),
       el('div', { class: 'card-meta' },
         el('span', { class: 'badge', text: item.type }),
+        item.preset && el('span', { class: 'badge custom', text: 'preset', title: `Preset of wallpaper ${item.preset}` }),
         item.broken && el('span', { class: 'badge broken', text: 'broken' }),
         item.customized && el('span', { class: 'badge custom', text: 'custom' }),
         el('label', { title: usable ? 'Include in rotation' : item.reason }, toggle, 'Enabled'))));
@@ -305,14 +306,17 @@ function drawerContent(w) {
       el('button', { text: 'Clear broken flag', onclick: () => unbreak(w.id) })) : null,
   ];
 
-  if (w.type !== 'scene') {
-    nodes.push(el('div', { class: 'muted', text: 'Only scene wallpapers have adjustable properties.' }));
+  if (w.type !== 'scene' && w.type !== 'web') {
+    nodes.push(el('div', { class: 'muted', text: 'Only scene and web wallpapers have adjustable properties.' }));
     return nodes;
   }
 
   if (!w.properties.length) {
-    nodes.push(el('div', { class: 'muted', text: 'This scene declares no user properties.' }));
+    nodes.push(el('div', { class: 'muted', text: 'This wallpaper declares no user properties.' }));
     return nodes;
+  }
+  if (w.preset) {
+    nodes.push(el('div', { class: 'muted', text: `Preset of wallpaper ${w.preset}: its values are the defaults below.` }));
   }
 
   const randomize = state.settings?.scene.randomize_options;
@@ -566,7 +570,7 @@ function renderSettings() {
       ...field('Favour unseen wallpapers', el('div', { class: 'row' }, bias, biasText),
         'Wallpapers that have not shown in a while are more likely to be picked; one that just showed is less likely. 0 makes every pick equally likely.')),
     el('fieldset', {}, el('legend', { text: 'Scenes' }),
-      ...field('Random dropdown values', randomize, 'Each launch picks random poses, modes and styles (per wallpaper limits in the Library).'),
+      ...field('Random dropdown values', randomize, 'Each launch of a scene or web wallpaper picks random values for its unpinned dropdowns (poses, modes, styles; per wallpaper limits in the Library).'),
       ...field('Allow NSFW options', nsfw, 'Lets random picks use options labelled NSFW or nude unless a wallpaper restricts them.'),
       ...field('Disable mouse', mouse, s.scene.native_available
         ? 'Scenes stop following the cursor (parallax, cursor effects).'

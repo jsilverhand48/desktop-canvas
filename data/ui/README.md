@@ -9,11 +9,15 @@ HTML, CSS and JavaScript: no framework, no build step.
 - `app.js` all behaviour, talking to the JSON API documented in
   `src/http/WebApi.h`:
   - Library: preview grid with search and type / state / rating filters,
-    per card and bulk enable for rotation. Previews of Mature and
+    per card and bulk enable for rotation. Presets are items of their own
+    (own id, title, preview; badge "preset" naming the base). Previews of Mature and
     Questionable items are blurred until clicked (setting `ui.blur_mature`).
   - Wallpaper drawer: enable, show now on an output, clear the broken flag,
-    and for scenes one editor per user property: dropdowns can be pinned or
-    limited to the options random picks may use (NSFW options marked);
+    and for scene and web wallpapers one editor per user property (a
+    preset shows its base's properties with the preset's values as
+    defaults): dropdowns can be pinned or limited to the options random
+    picks may use (NSFW options marked; random picks apply to scene and
+    web dropdowns alike);
     sliders, toggles, colours and text can be overridden. Properties whose
     display condition is false for the pinned values are hidden (their pins
     are kept) and appear after saving the values they depend on. Save can

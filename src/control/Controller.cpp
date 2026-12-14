@@ -45,6 +45,7 @@ json itemJson(const WallpaperInfo& info, const Config& config,
             {"title", info.title},
             {"type", toString(info.type)},
             {"reason", info.unsupportedReason},
+            {"preset", info.dependency},  // base wallpaper id, "" when not a preset
             {"rating", info.contentRating},
             {"tags", info.tags},
             {"preview", hasPreview(info)},
@@ -461,10 +462,18 @@ bool Controller::wallpaper(const std::string& id, json& out,
     out = itemJson(*info, config_, broken);
     json props = json::array();
     auto ws = config_.wallpapers.find(id);
-    if (info->type == WallpaperType::Scene) {
-        static const std::map<std::string, std::string> kNoPins;
-        const auto& pins = ws != config_.wallpapers.end() ? ws->second.properties : kNoPins;
-        const auto declared = readUserProperties(info->dir);
+    // Scene and web wallpapers declare user properties the same way
+    // (project.json general.properties).
+    if (info->type == WallpaperType::Scene || info->type == WallpaperType::Web) {
+        // A preset shows its base's properties, with the preset's values
+        // as the defaults; the user's pins still win.
+        std::map<std::string, std::string> pins = info->presetValues;
+        if (ws != config_.wallpapers.end())
+            for (const auto& [name, value] : ws->second.properties) pins[name] = value;
+        auto declared = readUserProperties(info->payloadDir());
+        for (auto& p : declared)
+            if (auto v = info->presetValues.find(p.name); v != info->presetValues.end())
+                p.value = v->second;
         for (const auto& p : declared) {
             json options = json::array();
             for (const auto& o : p.options)

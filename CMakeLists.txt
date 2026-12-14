@@ -389,7 +389,7 @@ if(DESKTOP_CANVAS_WEB)
     find_package(LayerShellQt QUIET)
     add_executable(desktop-canvas-web src/web-helper/main.cpp)
     target_link_libraries(desktop-canvas-web PRIVATE
-        Qt6::Gui Qt6::Quick Qt6::WebEngineQuick)
+        Qt6::Gui Qt6::Quick Qt6::WebEngineQuick canvas_core)
     if(LayerShellQt_FOUND)
         target_link_libraries(desktop-canvas-web PRIVATE
             LayerShellQt::Interface)

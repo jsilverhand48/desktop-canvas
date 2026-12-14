@@ -2,6 +2,8 @@
 #include "scene/gl/Textures.h"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 
 #include "core/Log.h"
 #include "scene/assets/TextureDecode.h"
@@ -171,7 +173,59 @@ GLuint TextureCache::upload(const TextureFile& tex, size_t index, int& width, in
     return id;
 }
 
+GpuTexture TextureCache::loadFile(const std::string& path) {
+    // A user texture: an image or animation on disk (absolute path).
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size == 0 || size > kMaxDecodedBytes) {
+        problem("user texture " + path + ": missing, empty or too large");
+        return placeholder_;
+    }
+    auto bytes = std::make_shared<std::vector<uint8_t>>(size_t(size));
+    std::ifstream in(path, std::ios::binary);
+    if (!in.read(reinterpret_cast<char*>(bytes->data()), std::streamsize(size))) {
+        problem("user texture " + path + ": unreadable");
+        return placeholder_;
+    }
+    std::string error;
+    const bool jpeg = size > 2 && (*bytes)[0] == 0xFF && (*bytes)[1] == 0xD8;
+    const bool png = size > 4 && (*bytes)[0] == 0x89 && (*bytes)[1] == 'P';
+    if (jpeg || png) {
+        DecodedImage image;
+        if (!decodeImageFile(*bytes, image, error)) {
+            problem("user texture " + path + ": " + error);
+            return placeholder_;
+        }
+        GpuTexture t;
+        glGenTextures(1, &t.id);
+        glBindTexture(GL_TEXTURE_2D, t.id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, GLsizei(image.width), GLsizei(image.height), 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, image.pixels.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        t.width = t.imageWidth = int(image.width);
+        t.height = t.imageHeight = int(image.height);
+        return t;
+    }
+    // GIF, MP4, WebM and the rest: played (looped, silent) by mpv.
+    std::span<const uint8_t> view(*bytes);
+    auto video = VideoTexture::open(view, bytes, error);
+    if (!video) {
+        problem("user texture " + path + ": " + error);
+        return placeholder_;
+    }
+    videos_[path] = std::move(video);
+    GpuTexture t = placeholder_;
+    t.placeholder = false;
+    t.video = true;
+    return t;
+}
+
 GpuTexture TextureCache::load(const std::string& name) {
+    if (!name.empty() && name[0] == '/') return loadFile(name);
     std::string path = texturePath(name);
     auto asset = path.empty() ? std::nullopt : assets_.find(path);
     if (!asset) {

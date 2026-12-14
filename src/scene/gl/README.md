@@ -23,6 +23,10 @@ context; the GPU free parts live in the other `src/scene/` modules.
   their frames (`spriteFrame()` picks the frame of a scene time); video
   textures play through `VideoTexture` (`updateVideos()` once per frame).
   Missing textures become a transparent 1x1 stand in, reported once.
+  A name that is an absolute path is a user texture (scenetexture
+  property, e.g. a preset's image, bound by `resolveSlots` from the
+  material's `usertextures`, read at load): JPEG and PNG upload as stills,
+  anything else (animated GIF, video) plays through `VideoTexture`.
 - `VideoTexture` an MP4 read in place through mpv's stream callbacks played in a
   loop without sound into a texture through libmpv's render API; built
   only with libmpv (`CANVAS_SCENE_HAVE_MPV`), `available()` says so.

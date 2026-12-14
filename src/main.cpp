@@ -74,7 +74,9 @@ void printList(const std::vector<WallpaperInfo>& items, bool asJson) {
                          {"title", item.title},
                          {"file", item.file},
                          {"dir", item.dir.string()},
-                         {"reason", item.unsupportedReason}});
+                         {"reason", item.unsupportedReason},
+                         {"preset", item.dependency},  // base id, "" when not a preset
+                         {"preset_values", item.presetValues}});
         }
         std::cout << j.dump(2) << "\n";
         return;

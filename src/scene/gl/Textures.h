@@ -13,7 +13,10 @@
 // VideoTexture; updateVideos() renders their newest frames and points the
 // GpuTexture at them (the stand in until the first frame). Missing and
 // unsupported textures give a 1x1 transparent black stand in and are
-// reported once. Needs the GL context current; owns the textures.
+// reported once. A name that is an absolute path is a user texture (a
+// scenetexture property's file, e.g. a preset's image): JPEG and PNG upload
+// as stills, other files (animated GIF, video) play through VideoTexture.
+// Needs the GL context current; owns the textures.
 #pragma once
 
 #include <epoxy/gl.h>
@@ -77,6 +80,9 @@ public:
 
 private:
     GpuTexture load(const std::string& name);
+    // An absolute path (a user texture): JPEG or PNG as a still image,
+    // anything else through VideoTexture (animated GIF, video).
+    GpuTexture loadFile(const std::string& path);
     // Decodes and uploads one image of a texture; 0 on failure.
     GLuint upload(const TextureFile& tex, size_t image, int& width, int& height,
                   const std::string& name);

@@ -218,17 +218,54 @@ void InstanceManager::startInstance(const std::vector<std::string>& group,
                 return;
             }
             std::string url = "file://" + info.filePath().string();
-            std::string project = (info.dir / "project.json").string();
+            std::string project = (info.payloadDir() / "project.json").string();
+            // A preset's own values go on top of the base's defaults (the
+            // helper reads them from --preset), then the user's pins and,
+            // with scene.randomize_options, a random pick per other
+            // dropdown, drawn once per launch like scenes
+            // (resolveSceneProperties). Preset values count as pins.
+            std::string preset =
+                info.isPreset() ? (info.dir / "project.json").string() : std::string();
+            static const Config::WallpaperSettings kNoSettings;
+            auto ws = config_.wallpapers.find(info.id);
+            const auto& settings = ws != config_.wallpapers.end() ? ws->second : kNoSettings;
+            std::map<std::string, std::string> resolvePins = info.presetValues;
+            for (const auto& [name, value] : settings.properties) resolvePins[name] = value;
+            std::map<std::string, std::string> pinned;
+            for (const auto& [name, value] : resolveSceneProperties(
+                     readUserProperties(info.payloadDir()), resolvePins, settings.allowed,
+                     config_.sceneRandomizeOptions, config_.sceneIncludeNsfwOptions,
+                     optionRng_)) {
+                // Preset values are already in --preset (in the page's form).
+                if (info.presetValues.count(name) && !settings.properties.count(name)) continue;
+                pinned[name] = value;
+                log::info() << "web " << info.id << ": " << name << "=" << value;
+            }
             std::string output = outputName;
             bool wayland = platform_ && platform_->isWayland();
             // --control-fd: the pointer and the desktop clicks the KDE
-            // bridge reports (ExternalProcessInstance.h).
-            instance = std::make_shared<ExternalProcessInstance>(
+            // bridge reports (ExternalProcessInstance.h). --audio-fd: the
+            // spectrum the page's audio listeners get.
+            const bool audio = spectrum_ && spectrum_->childFd() >= 0;
+            auto web = std::make_shared<ExternalProcessInstance>(
                 loop_, supervisor_, "web:" + outputName, outputName, info.id, muted,
-                [helper, url, project, output, geometry, wayland](bool m) {
+                [helper, url, project, preset, pinned, output, geometry, wayland,
+                 audio](bool m) {
                     std::vector<std::string> argv{
                         helper, "--url", url, "--project", project, "--control-fd",
                         std::to_string(helper::kControlFd)};
+                    if (audio) {
+                        argv.push_back("--audio-fd");
+                        argv.push_back(std::to_string(helper::kInheritFd));
+                    }
+                    if (!preset.empty()) {
+                        argv.push_back("--preset");
+                        argv.push_back(preset);
+                    }
+                    for (const auto& [name, value] : pinned) {
+                        argv.push_back("--set-property");
+                        argv.push_back(name + "=" + value);
+                    }
                     if (wayland) {
                         argv.push_back("--output");
                         argv.push_back(output);
@@ -239,6 +276,13 @@ void InstanceManager::startInstance(const std::vector<std::string>& group,
                     if (!m) argv.push_back("--unmuted");
                     return argv;
                 });
+            if (audio) {
+                SpectrumService* spectrum = spectrum_;
+                const std::string tag = "web:" + outputName;
+                web->setAudio(spectrum_->childFd(),
+                              [spectrum, tag](bool on) { spectrum->setDemand(tag, on); });
+            }
+            instance = std::move(web);
             break;
         }
         case WallpaperType::Unsupported:
@@ -273,8 +317,11 @@ std::shared_ptr<WallpaperInstance> InstanceManager::makeSceneInstance(
     auto ws = config_.wallpapers.find(info.id);
     const auto& settings =
         ws != config_.wallpapers.end() ? ws->second : kNoSettings;
+    // A preset's values apply like pinned ones; the user's own pins win.
+    std::map<std::string, std::string> pinned = info.presetValues;
+    for (const auto& [name, value] : settings.properties) pinned[name] = value;
     PropertyList properties = resolveSceneProperties(
-        readUserProperties(info.dir), settings.properties, settings.allowed,
+        readUserProperties(info.payloadDir()), pinned, settings.allowed,
         config_.sceneRandomizeOptions, config_.sceneIncludeNsfwOptions,
         optionRng_);
     for (const auto& [name, value] : properties)
@@ -286,7 +333,7 @@ std::shared_ptr<WallpaperInstance> InstanceManager::makeSceneInstance(
     }
     SceneHelperInstance::Launch launch;
     launch.helperPath = sceneHelper_;
-    launch.wallpaperDir = info.dir.string();
+    launch.wallpaperDir = info.payloadDir().string();  // a preset's base
     launch.outputs = group;
     launch.layer = config_.layer;
     launch.fps = config_.fps;

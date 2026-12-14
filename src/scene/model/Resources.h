@@ -33,7 +33,9 @@ struct MaterialPass {
     std::map<std::string, int> combos;
     std::map<std::string, Field<Floats>> constants;
     std::map<std::string, std::string> userShaderValues;  // uniform to property
-    std::vector<std::string> userTextures;                 // property names
+    // Property names by texture slot ("" for none): a scenetexture
+    // property whose value is an absolute file path replaces that slot.
+    std::vector<std::string> userTextures;
     template <class F> void forEachField(F&& f) {
         for (auto& [name, c] : constants) f(c);
     }

@@ -33,11 +33,14 @@ void ExternalProcessInstance::launch() {
     ChildSpec spec;
     spec.argv = builder_(muted_);
     spec.controlChannel = true;
+    spec.inheritFd = audio_fd_;
     spec.onSpawn = [this](pid_t pid, int fd) { onSpawn(pid, fd); };
     // A crashed child's channel reads as closed; drop it until the respawn.
     spec.onExit = [this](ExitKind, int) {
         cancelPointerTimer();
         channel_.reset();
+        audio_wanted_ = false;
+        reportAudioDemand();
     };
     supervisor_.start(tag_, std::move(spec));
 }
@@ -54,18 +57,29 @@ void ExternalProcessInstance::stop() {
     channel_.reset();
     supervisor_.stop(tag_);
     started_ = false;
+    audio_wanted_ = false;
+    reportAudioDemand();
+}
+
+void ExternalProcessInstance::reportAudioDemand() {
+    const bool demand = audio_wanted_ && !paused_ && channel_ != nullptr;
+    if (demand == audio_demand_) return;
+    audio_demand_ = demand;
+    if (on_audio_demand_) on_audio_demand_(demand);
 }
 
 void ExternalProcessInstance::pause() {
     if (!started_) return;
     paused_ = true;
     supervisor_.signalChild(tag_, SIGSTOP);
+    reportAudioDemand();
 }
 
 void ExternalProcessInstance::resume() {
     if (!started_) return;
     paused_ = false;
     supervisor_.signalChild(tag_, SIGCONT);
+    reportAudioDemand();
 }
 
 void ExternalProcessInstance::setMuted(bool muted) {
@@ -75,6 +89,8 @@ void ExternalProcessInstance::setMuted(bool muted) {
         log::info() << tag_ << ": mute change requires restart";
         cancelPointerTimer();
         channel_.reset();
+        audio_wanted_ = false;
+        reportAudioDemand();
         paused_ = false;
         launch();  // supervisor start() replaces the running child
     }
@@ -84,8 +100,19 @@ void ExternalProcessInstance::onSpawn(pid_t /*pid*/, int fd) {
     // A respawned child starts running (not stopped), whatever we thought.
     paused_ = false;
     channel_ = std::make_unique<ControlChannel>(loop_, fd);
-    channel_->setOnMessage([](std::string) {});  // the child says nothing we use
-    channel_->setOnClosed([this] { channel_.reset(); });
+    audio_wanted_ = false;
+    channel_->setOnMessage([this](std::string text) {
+        auto message = helper::decode(text);
+        if (!message || !message->is_object() || message->value("type", "") != "audio") return;
+        const auto wanted = message->find("wanted");
+        if (wanted == message->end() || !wanted->is_boolean()) return;
+        audio_wanted_ = wanted->get<bool>();
+        reportAudioDemand();
+    });
+    channel_->setOnClosed([this] {
+        channel_.reset();
+        reportAudioDemand();
+    });
 }
 
 void ExternalProcessInstance::send(const nlohmann::json& message) {

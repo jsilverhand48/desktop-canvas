@@ -285,7 +285,9 @@ shaders), `blending` (translucent 644, normal 2 on objects; normal on all
 effect passes), `cullmode` (nocull, normal), `depthtest`, `depthwrite`
 (disabled), `alphawriting`, `textures` list of paths or null, `combos`,
 `constantshadervalues`, `usershadervalues` (uniform name to property
-name), `usertextures` (property names).
+name), `usertextures` (property names parallel to `textures`, null kept
+as an empty entry: a scenetexture property set to an absolute file path
+replaces that texture slot; presets use this for their own images).
 
 ## 8. Effect files
 

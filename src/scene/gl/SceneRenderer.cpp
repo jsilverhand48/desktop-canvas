@@ -950,6 +950,16 @@ struct SceneRenderer::Impl : ScriptHost {
             if (binds)
                 for (const auto& b : *binds)
                     if (b.index == i) name = b.name;
+            // A user texture (scenetexture property, e.g. a preset's own
+            // image) set to an absolute file path replaces the slot; empty
+            // or relative values keep the material's texture. Read at load:
+            // a live change applies on the next launch.
+            if (name.empty() && size_t(i) < material.userTextures.size() &&
+                !material.userTextures[size_t(i)].empty()) {
+                auto v = scene.values.find(material.userTextures[size_t(i)]);
+                if (v != scene.values.end() && !v->second.empty() && v->second[0] == '/')
+                    name = v->second;
+            }
             if (name.empty() && instanceTextures && size_t(i) < instanceTextures->size() &&
                 (*instanceTextures)[size_t(i)])
                 name = *(*instanceTextures)[size_t(i)];

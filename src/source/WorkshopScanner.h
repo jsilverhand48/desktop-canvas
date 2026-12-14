@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "source/WallpaperInfo.h"
 
 namespace canvas {
@@ -29,9 +31,13 @@ public:
         const std::vector<std::filesystem::path>& roots);
 
     // Parses one item directory. Returns nullopt only when project.json is
-    // absent; any parse problem still yields an Unsupported entry.
+    // absent; any parse problem still yields an Unsupported entry. A preset
+    // looks for its base next to itself first, then in roots (WallpaperInfo.h).
     static std::optional<WallpaperInfo> scanItem(
         const std::filesystem::path& itemDir);
+    static std::optional<WallpaperInfo> scanItem(
+        const std::filesystem::path& itemDir,
+        const std::vector<std::filesystem::path>& roots);
 
     // Well known Steam library locations that contain workshop content for
     // app 431960: ~/.local/share/Steam, ~/.steam/steam, and any
@@ -58,6 +64,12 @@ public:
     // common/wallpaper_engine/assets in the same Steam library.
     static std::optional<std::filesystem::path> findAssetsDir(
         const std::vector<std::filesystem::path>& roots);
+
+private:
+    // A parsed preset (info filled from its own project.json) resolved to
+    // its base, or an Unsupported entry saying why it cannot be.
+    static WallpaperInfo resolvePreset(WallpaperInfo info, const nlohmann::json& project,
+                                       const std::vector<std::filesystem::path>& roots);
 };
 
 }  // namespace canvas

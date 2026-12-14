@@ -2,8 +2,10 @@
 //
 // Type matching is case insensitive because real libraries contain both
 // "scene" and "Scene" etc. Items with a top level "dependency" key are
-// Wallpaper Engine presets layered on another wallpaper; they are marked
-// unsupported rather than skipped so UIs can show why.
+// Wallpaper Engine presets layered on another wallpaper (see
+// WallpaperInfo.h): they resolve to their base when it is installed and is
+// itself a playable, non preset wallpaper, and are marked unsupported with
+// the reason otherwise, so UIs can show why.
 #include "source/WorkshopScanner.h"
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "core/Log.h"
+#include "scene/model/UserProperties.h"
 
 namespace canvas {
 
@@ -40,9 +43,83 @@ WallpaperInfo unsupported(const fs::path& dir, std::string reason,
     return info;
 }
 
+// A workshop id as a directory name: digits and letters only, so it can
+// never climb out of the content root.
+bool plainId(const std::string& id) {
+    return !id.empty() && id.size() <= 64 &&
+           std::all_of(id.begin(), id.end(),
+                       [](unsigned char c) { return std::isalnum(c) != 0; });
+}
+
 }  // namespace
 
 std::optional<WallpaperInfo> WorkshopScanner::scanItem(const fs::path& itemDir) {
+    return scanItem(itemDir, {});
+}
+
+WallpaperInfo WorkshopScanner::resolvePreset(WallpaperInfo info, const json& project,
+                                             const std::vector<fs::path>& roots) {
+    const json& dep = project["dependency"];
+    std::string base;
+    if (dep.is_string()) base = dep.get<std::string>();
+    else if (dep.is_number_unsigned()) base = std::to_string(dep.get<uint64_t>());
+    if (!plainId(base))
+        return unsupported(info.dir, "preset with a malformed dependency", info.title);
+
+    std::vector<fs::path> candidates{info.dir.parent_path() / base};
+    for (const auto& root : roots) candidates.push_back(root / base);
+    std::optional<WallpaperInfo> baseInfo;
+    for (const auto& dir : candidates) {
+        std::error_code ec;
+        if (fs::exists(dir / "project.json", ec)) {
+            baseInfo = scanItem(dir, {});
+            if (baseInfo) break;
+        }
+    }
+    if (!baseInfo)
+        return unsupported(info.dir, "preset: base wallpaper " + base + " is not installed",
+                           info.title);
+    if (baseInfo->isPreset() || baseInfo->type == WallpaperType::Unsupported)
+        return unsupported(info.dir,
+                           "preset: base wallpaper " + base + " is unsupported" +
+                               (baseInfo->unsupportedReason.empty()
+                                    ? std::string()
+                                    : " (" + baseInfo->unsupportedReason + ")"),
+                           info.title);
+
+    info.type = baseInfo->type;
+    info.file = baseInfo->file;
+    info.contentDir = baseInfo->dir;
+    info.dependency = base;
+    // Values for the properties the base declares; Wallpaper Engine's own
+    // player settings in the same object (alignment*, rate, volume, wec_*,
+    // wcc_*, ...) and nulls are dropped.
+    if (auto preset = project.find("preset"); preset != project.end() && preset->is_object()) {
+        for (const auto& prop : scene::readUserProperties(baseInfo->dir)) {
+            if (prop.type.empty() || prop.type == "text" || prop.type == "group") continue;
+            auto value = preset->find(prop.name);
+            std::string text;
+            if (value == preset->end() || !scene::valueText(*value, text)) continue;
+            // File values point into the preset's own folder (files/,
+            // directories/): stored absolute so they stay valid for the base.
+            if ((prop.type == "scenetexture" || prop.type == "file" ||
+                 prop.type == "directory") &&
+                !text.empty() && fs::path(text).is_relative()) {
+                std::error_code ec;
+                const fs::path root = fs::weakly_canonical(info.dir, ec);
+                const fs::path abs = fs::weakly_canonical(info.dir / text, ec);
+                const auto rel = abs.lexically_relative(root);
+                if (!ec && !rel.empty() && *rel.begin() != ".." && fs::exists(abs, ec))
+                    text = abs.string();
+            }
+            info.presetValues[prop.name] = text;
+        }
+    }
+    return info;
+}
+
+std::optional<WallpaperInfo> WorkshopScanner::scanItem(const fs::path& itemDir,
+                                                       const std::vector<fs::path>& roots) {
     fs::path projectFile = itemDir / "project.json";
     std::error_code ec;
     if (!fs::exists(projectFile, ec)) return std::nullopt;
@@ -66,9 +143,7 @@ std::optional<WallpaperInfo> WorkshopScanner::scanItem(const fs::path& itemDir) 
         for (const auto& t : project["tags"])
             if (t.is_string()) info.tags.push_back(t.get<std::string>());
 
-    if (project.contains("dependency"))
-        return unsupported(itemDir, "preset (depends on another wallpaper)",
-                           info.title);
+    if (project.contains("dependency")) return resolvePreset(std::move(info), project, roots);
 
     std::string type = lower(project.value("type", ""));
     if (type == "scene")
@@ -101,7 +176,7 @@ std::vector<WallpaperInfo> WorkshopScanner::scan(
         }
         for (const auto& entry : fs::directory_iterator(root, ec)) {
             if (!entry.is_directory(ec)) continue;
-            if (auto info = scanItem(entry.path())) items.push_back(*info);
+            if (auto info = scanItem(entry.path(), roots)) items.push_back(*info);
         }
     }
     std::sort(items.begin(), items.end(),

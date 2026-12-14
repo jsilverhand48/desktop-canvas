@@ -3,11 +3,20 @@
 Workshop content scanning and the user's rotation playlist.
 
 - `WallpaperInfo` value type: id, type (scene/video/web/unsupported), title,
-  payload file.
+  payload file; for presets also `dependency`, `contentDir` (`payloadDir()`
+  is where the payload and declared properties live) and `presetValues`.
 - `WorkshopScanner` walks content roots (directories shaped like
   `steamapps/workshop/content/431960`), parses each `project.json`
-  tolerantly (case insensitive type, presets with a "dependency" key and
-  malformed items become Unsupported entries, never errors), autodetects
+  tolerantly (case insensitive type, malformed items become Unsupported
+  entries, never errors), resolves Wallpaper Engine presets (a
+  "dependency" key naming the base id plus a "preset" object of values) to
+  their base, looked up next to the preset first, then in every root: the
+  preset keeps its id, title and preview, takes the base's type and file,
+  and keeps only values for properties the base declares (player settings
+  such as alignment, rate, volume, wec_*, wcc_* dropped); file values
+  pointing into the preset's own files/ or directories/ become absolute.
+  A missing or unsupported base, or a preset of a preset, makes the
+  preset Unsupported with that reason. It also autodetects
   default Steam library locations and the Wallpaper Engine `assets`
   directory required by scene rendering. Library discovery
   (`defaultRootsFor`): every Steam install (native `~/.local/share/Steam`

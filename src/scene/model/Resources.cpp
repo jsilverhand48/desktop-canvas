@@ -107,10 +107,13 @@ MaterialFile parseMaterialFile(const json& material, LoadReport& report, const s
                 std::string name;
                 if (valueText(property, name)) pass.userShaderValues[uniform] = name;
             }
+        // Parallel to textures: entry i names the property that may
+        // replace texture slot i; null (no property) stays an empty entry.
         if (const json* u = find(p, "usertextures"); u && u->is_array())
             for (const auto& entry : *u) {
                 std::string name;
-                if (!entry.is_null() && valueText(entry, name)) pass.userTextures.push_back(name);
+                if (entry.is_null() || !valueText(entry, name)) name.clear();
+                pass.userTextures.push_back(name);
             }
         file.passes.push_back(std::move(pass));
     }

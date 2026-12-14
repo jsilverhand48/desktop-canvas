@@ -7,7 +7,9 @@ IPC socket (`handleIpc`, desktop-canvasctl) and the browser settings UI
 - Reads: `status()` (outputs, what they show, rotation, mute/pause, UI
   address, `library_revision` / `library_size` for the UI's auto reload), `library()` (every item with enabled / broken / customized /
   rating / tags / preview), `settings()` (all global settings),
-  `wallpaper(id)` (one item, its user properties from project.json with
+  `wallpaper(id)` (one item, `preset` = base id for a preset, its scene or
+  web user properties from project.json (a preset's: the base's, with the
+  preset's values as defaults) with
   each display `condition` and whether it is `shown` for the pinned values,
   saved pinned and allowed values, outputs showing it).
 - Writes: `updateSettings()` validates the whole patch against a copy of
