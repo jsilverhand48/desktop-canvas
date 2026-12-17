@@ -150,6 +150,36 @@ HttpResponse WebApi::api(const HttpRequest& req, const std::string& path) {
             return ok({{"ok", true}});
         }
     }
+    if (!parts.empty() && parts[0] == "playlists") {
+        auto nameOf = [&](const char* key) {
+            return body.contains(key) && body[key].is_string()
+                       ? body[key].get<std::string>()
+                       : std::string();
+        };
+        if (parts.size() == 1 && m == "GET") return ok(controller_.playlists());
+        if (parts.size() == 1 && m == "POST") {
+            if (!controller_.createPlaylist(nameOf("name"), body, error))
+                return fail(400, error);
+            return ok({{"ok", true}});
+        }
+        if (parts.size() == 1 && m == "PUT") {
+            json patch = body;
+            patch.erase("playlist");
+            if (!controller_.updatePlaylist(nameOf("playlist"), patch, error))
+                return fail(400, error);
+            return ok({{"ok", true}});
+        }
+        if (parts.size() == 2 && parts[1] == "delete" && m == "POST") {
+            if (!controller_.deletePlaylist(nameOf("name"), error))
+                return fail(400, error);
+            return ok({{"ok", true}});
+        }
+        if (parts.size() == 2 && parts[1] == "active" && m == "PUT") {
+            if (!controller_.setActivePlaylist(nameOf("name"), error))
+                return fail(400, error);
+            return ok({{"ok", true}});
+        }
+    }
     if (parts.size() == 2 && parts[0] == "actions" && m == "POST") {
         if (!controller_.action(parts[1], error)) return fail(400, error);
         return ok({{"ok", true}});

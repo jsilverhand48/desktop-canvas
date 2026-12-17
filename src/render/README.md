@@ -85,8 +85,12 @@ Wallpaper instance orchestration and in-process backends.
   display or video library and lives in the `canvas_daemon` library;
   `claude_tests/test_video_factory` drives its apply() against
   `claude_tests/fakes/FakePlatform.h`.
-- `Rotator` timed rotation over the enabled wallpapers in config: every
-  `playlist.interval` seconds it draws a random id (skipping ids missing from the library,
+- `Rotator` timed rotation over the enabled wallpapers in config, or over
+  the active named playlist when one is selected (`Config::rotation*()`
+  accessors supply the pool, interval, outputs, recency bias and order, the
+  playlist's own values winning over the global ones). Every interval it
+  draws a random id, or the next one in list order for a sequential
+  playlist, (skipping ids missing from the library,
   unsupported, or blacklisted) and installs it as a runtime override on
   InstanceManager, which reconciles as usual. All rotating outputs show the
   same pick; `playlist.outputs` narrows which outputs rotate, and an empty
@@ -99,7 +103,9 @@ Wallpaper instance orchestration and in-process backends.
   weighted by recency with `playlist.recency_bias` (see
   `source/Playlist.h`); the pick history is loaded once from
   `rotation-history.json` beside the config file and rewritten after every
-  pick.
+  pick. `restart()` is used when the active playlist changes: it drops the
+  overrides and the current pick and starts over from the new pool (one
+  pick even when that playlist's interval is 0).
 - `VideoBackend` (`VideoInstance`), compiled into the `desktop-canvas`
   executable only (`CANVAS_HAVE_VIDEO`, set when libmpv is found), not into
   `canvas_daemon`. libmpv render API into a RenderSurface:

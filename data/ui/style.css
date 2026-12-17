@@ -125,3 +125,34 @@ fieldset input[type=text] { width: 100%; }
   padding: 8px 14px; box-shadow: 0 4px 16px #0008;
 }
 .toast.error { border-color: var(--bad); color: var(--bad); }
+
+.menu {
+  position: fixed; z-index: 30; min-width: 200px; max-width: 320px; max-height: 70vh; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  padding: 4px; box-shadow: 0 6px 20px #000a;
+  display: flex; flex-direction: column;
+}
+.menu button {
+  background: none; border: 1px solid transparent; border-radius: 5px; text-align: left;
+  display: flex; gap: 8px; padding: 5px 8px;
+}
+.menu button:hover:not(:disabled) { background: var(--panel-2); border-color: var(--border); }
+.menu button:disabled { color: var(--muted); cursor: default; }
+.menu button .check { width: 1em; color: var(--good); }
+.menu button .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .heading { padding: 6px 8px 2px; font-size: 12px; color: var(--muted); }
+.menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 2px; width: auto; }
+.pl-layout { display: grid; grid-template-columns: 240px 1fr; gap: 16px; align-items: start; }
+.pl-list { display: flex; flex-direction: column; gap: 4px; }
+.pl-item { display: flex; align-items: center; gap: 6px; text-align: left; background: var(--panel); }
+.pl-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-item.selected { border-color: var(--accent); }
+.badge.active { color: var(--good); border-color: var(--good); }
+.pl-editor { display: flex; flex-direction: column; gap: 16px; max-width: 820px; }
+.pl-editor fieldset .override { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pl-walls { display: flex; flex-direction: column; gap: 6px; }
+.pl-wall { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.pl-wall .thumb { width: 112px; flex: none; border-radius: 6px; }
+.pl-wall .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.pl-wall .pos { color: var(--muted); width: 2.5em; text-align: right; }
+.pl-wall.missing .title { color: var(--bad); }

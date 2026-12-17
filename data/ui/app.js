@@ -11,6 +11,8 @@ const state = {
   library: [],
   revealed: new Set(),   // ids whose blurred preview was clicked open
   current: null,         // wallpaper open in the drawer
+  playlists: { active: '', items: [] },  // GET /api/playlists
+  selectedPlaylist: '',  // playlist open in the Playlists tab editor
 };
 
 // ---------------------------------------------------------------- helpers
@@ -136,9 +138,10 @@ function renderStatus() {
   const showing = s.outputs.map(o => `${o.name}: ${o.title || o.id || 'nothing'}`
     + (o.covered ? ' (paused, fullscreen app)' : '')).join(' | ');
   const r = s.rotation;
+  const pool = r.playlist ? `playlist "${r.playlist}" (${r.pool})` : `${r.enabled} enabled`;
   const rotation = r.active
-    ? `rotating ${r.enabled} enabled, next in ${formatDuration(r.next_in)}`
-    : `${r.enabled} enabled, rotation off`;
+    ? `rotating ${pool}${r.order === 'sequential' ? ' in order' : ''}, next in ${formatDuration(r.next_in)}`
+    : `${pool}, rotation off`;
   document.getElementById('status').textContent = `${showing}   ·   ${rotation}`;
   document.getElementById('btn-pause').textContent = s.paused ? 'Resume' : 'Pause';
   document.getElementById('btn-mute').textContent = s.muted ? 'Unmute' : 'Mute';
@@ -175,7 +178,10 @@ function filtered() {
   const type = document.getElementById('filter-type').value;
   const st = document.getElementById('filter-state').value;
   const rating = document.getElementById('filter-rating').value;
+  const inPlaylist = playlistByName(document.getElementById('filter-playlist').value);
+  const members = inPlaylist ? new Set(inPlaylist.ids) : null;
   return state.library.filter(item => {
+    if (members && !members.has(item.id)) return false;
     if (type && item.type !== type) return false;
     if (rating && item.rating !== rating) return false;
     if (st === 'enabled' && !item.enabled) return false;
@@ -214,7 +220,10 @@ function card(item) {
       }
     },
   });
-  const node = el('div', { class: `card${item.enabled ? ' enabled' : ''}${item.broken ? ' broken' : ''}` },
+  const node = el('div', {
+    class: `card${item.enabled ? ' enabled' : ''}${item.broken ? ' broken' : ''}`,
+    oncontextmenu: e => cardMenu(e, item),
+  },
     thumb(item, () => openWallpaper(item.id)),
     el('div', { class: 'card-body' },
       el('div', { class: 'card-title', text: item.title || item.id, title: item.title, onclick: () => openWallpaper(item.id) }),
@@ -304,6 +313,7 @@ function drawerContent(w) {
     w.broken ? el('div', { class: 'row' },
       el('span', { class: 'muted', text: 'This wallpaper crashed repeatedly and was blacklisted.' }),
       el('button', { text: 'Clear broken flag', onclick: () => unbreak(w.id) })) : null,
+    w.type !== 'unsupported' ? playlistMembership(w) : null,
   ];
 
   if (w.type !== 'scene' && w.type !== 'web') {
@@ -465,6 +475,336 @@ async function unbreak(id) {
   }
 }
 
+// ---------------------------------------------------------------- playlists
+//
+// Named playlists (Controller::playlists). Selecting one as the active
+// playlist makes rotation cycle only through it; its own settings
+// (order, interval, outputs, recency bias, random scene options) replace
+// the global ones while it is active, and unset ones fall back to them.
+
+function playlistByName(name) {
+  return state.playlists.items.find(p => p.name === name) || null;
+}
+
+async function loadPlaylists() {
+  state.playlists = await api('GET', '/api/playlists');
+  if (state.selectedPlaylist && !playlistByName(state.selectedPlaylist)) state.selectedPlaylist = '';
+  if (!state.selectedPlaylist && state.playlists.items.length) {
+    state.selectedPlaylist = state.playlists.active || state.playlists.items[0].name;
+  }
+  renderPlaylists();
+  renderPlaylistPickers();
+}
+
+// Library toolbar: playlist filter and the target of Add / Remove shown.
+function renderPlaylistPickers() {
+  const names = state.playlists.items.map(p => p.name);
+  const filter = document.getElementById('filter-playlist');
+  const keepFilter = names.includes(filter.value) ? filter.value : '';
+  filter.replaceChildren(el('option', { value: '', text: 'Any playlist' }),
+    ...names.map(n => el('option', { value: n, text: `In: ${n}`, selected: n === keepFilter })));
+}
+
+// ---------------------------------------------------------------- popup menu
+//
+// One floating menu (#menu) for the card right click menu and the
+// "Add visible to playlist" button. Entries: {label, onclick, checked,
+// disabled, title} | {heading} | {separator: true}. Closes on a click
+// elsewhere, Escape, scrolling or resizing.
+
+function closeMenu() {
+  document.getElementById('menu').classList.add('hidden');
+}
+
+function openMenu(x, y, entries) {
+  const menu = document.getElementById('menu');
+  menu.replaceChildren(...entries.map(e => {
+    if (e.separator) return el('hr');
+    if (e.heading) return el('div', { class: 'heading', text: e.heading });
+    return el('button', {
+      role: 'menuitem', disabled: e.disabled, title: e.title,
+      onclick: () => { closeMenu(); e.onclick(); },
+    },
+    el('span', { class: 'check', text: e.checked ? '\u2713' : '' }),
+    el('span', { class: 'label', text: e.label }));
+  }));
+  menu.classList.remove('hidden');
+  // Keep it on screen: flip left / up when it would overflow.
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(4, x + rect.width > innerWidth ? x - rect.width : x)}px`;
+  menu.style.top = `${Math.max(4, y + rect.height > innerHeight ? y - rect.height : y)}px`;
+  menu.querySelector('button:not(:disabled)')?.focus();
+}
+
+// Right click on a library card: toggle membership per playlist, make a
+// new playlist holding it, open it, show it now.
+function cardMenu(event, item) {
+  event.preventDefault();
+  const usable = item.type !== 'unsupported';
+  const items = state.playlists.items;
+  openMenu(event.clientX, event.clientY, [
+    { heading: usable ? 'Add to playlist' : `Unsupported: ${item.reason || item.type}` },
+    ...items.map(p => {
+      const member = p.ids.includes(item.id);
+      return {
+        label: p.name, checked: member, disabled: !usable,
+        title: member ? `Remove from "${p.name}"` : `Add to "${p.name}"`,
+        onclick: () => updatePlaylist(p.name, member ? { remove: [item.id] } : { add: [item.id] },
+          member ? `Removed from "${p.name}"` : `Added to "${p.name}"`),
+      };
+    }),
+    { label: 'New playlist...', disabled: !usable, onclick: () => createPlaylist([item.id]) },
+    { separator: true },
+    { label: 'Open details', onclick: () => openWallpaper(item.id) },
+    {
+      label: 'Show now on all outputs', disabled: !usable || item.broken,
+      onclick: () => attempt(() => api('POST', `/api/wallpapers/${item.id}/show`, { output: '*' }), 'Showing')
+        .then(refreshStatus),
+    },
+  ]);
+}
+
+// "Add visible to playlist" button: every wallpaper the filters show.
+function visibleMenu() {
+  const button = document.getElementById('playlist-visible');
+  const ids = filtered().filter(i => i.type !== 'unsupported').map(i => i.id);
+  const items = state.playlists.items;
+  const rect = button.getBoundingClientRect();
+  openMenu(rect.left, rect.bottom + 4, [
+    { heading: ids.length ? `Add ${ids.length} visible wallpaper(s) to` : 'No usable wallpapers visible' },
+    ...items.map(p => ({ label: p.name, disabled: !ids.length, onclick: () => bulkPlaylist(p.name, ids, true) })),
+    { label: 'New playlist...', disabled: !ids.length, onclick: () => createPlaylist(ids) },
+    ...(items.length ? [
+      { separator: true },
+      { heading: 'Remove visible from' },
+      ...items.map(p => ({ label: p.name, disabled: !ids.length, onclick: () => bulkPlaylist(p.name, ids, false) })),
+    ] : []),
+  ]);
+}
+
+async function updatePlaylist(name, patch, message) {
+  const ok = await attempt(() => api('PUT', '/api/playlists', { playlist: name, ...patch }), message);
+  if (ok) {
+    if (patch.name) state.selectedPlaylist = patch.name;
+    await loadPlaylists();
+    renderLibrary();
+    refreshStatus();
+  }
+  return ok;
+}
+
+async function setActivePlaylist(name) {
+  const ok = await attempt(() => api('PUT', '/api/playlists/active', { name }),
+    name ? `Rotating from "${name}"` : 'Rotating from all enabled wallpapers');
+  await loadPlaylists();
+  if (state.settings) renderSettings();  // its Rotation note names the active playlist
+  await refreshStatus();
+  return ok;
+}
+
+async function createPlaylist(ids = []) {
+  const name = prompt(ids.length ? `Name of the new playlist (${ids.length} wallpaper(s))` : 'Name of the new playlist');
+  if (name === null || !name.trim()) return;
+  const ok = await attempt(() => api('POST', '/api/playlists', { name: name.trim(), ids }),
+    `Created "${name.trim()}"`);
+  if (ok) {
+    state.selectedPlaylist = name.trim();
+    await loadPlaylists();
+    renderLibrary();
+  }
+}
+
+async function bulkPlaylist(name, ids, add) {
+  if (!ids.length) return;
+  if (!confirm(`${add ? 'Add' : 'Remove'} ${ids.length} wallpaper(s) ${add ? 'to' : 'from'} "${name}"?`)) return;
+  await updatePlaylist(name, add ? { add: ids } : { remove: ids },
+    `${add ? 'Added' : 'Removed'} ${ids.length}`);
+}
+
+// Drawer section: one checkbox per playlist.
+function playlistMembership(w) {
+  const items = state.playlists.items;
+  const box = el('div', { class: 'row' }, el('span', { class: 'muted', text: 'Playlists:' }));
+  if (!items.length) {
+    box.append(el('span', { class: 'muted', text: 'none yet (Playlists tab)' }));
+    return box;
+  }
+  for (const p of items) {
+    box.append(el('label', { class: 'row' },
+      el('input', {
+        type: 'checkbox', checked: p.ids.includes(w.id),
+        onchange: async e => {
+          const add = e.target.checked;
+          const ok = await updatePlaylist(p.name, add ? { add: [w.id] } : { remove: [w.id] },
+            add ? `Added to "${p.name}"` : `Removed from "${p.name}"`);
+          if (!ok) e.target.checked = !add;
+        },
+      }), p.name));
+  }
+  return box;
+}
+
+function renderPlaylists() {
+  const { active, items } = state.playlists;
+  const activeSelect = document.getElementById('active-playlist');
+  activeSelect.replaceChildren(el('option', { value: '', text: 'All enabled wallpapers' }),
+    ...items.map(p => el('option', { value: p.name, text: `${p.name} (${p.count})`, selected: p.name === active })));
+
+  document.getElementById('pl-list').replaceChildren(...(items.length ? items.map(p =>
+    el('button', {
+      class: `pl-item${p.name === state.selectedPlaylist ? ' selected' : ''}`,
+      onclick: () => { state.selectedPlaylist = p.name; renderPlaylists(); },
+    },
+    el('span', { class: 'name', text: p.name }),
+    p.name === active ? el('span', { class: 'badge active', text: 'active' }) : null,
+    el('span', { class: 'muted', text: String(p.count) }))) : [
+    el('div', { class: 'muted', text: 'No playlists yet. Create one, then add wallpapers here, from the Library toolbar, or from a wallpaper\'s panel.' }),
+  ]));
+
+  const editor = document.getElementById('pl-editor');
+  const p = playlistByName(state.selectedPlaylist);
+  editor.replaceChildren(...(p ? playlistEditor(p, p.name === active) : []));
+}
+
+// An optional per playlist setting: "Use global" unticked means the
+// control's value overrides the global one; ticked sends null.
+function overridable(isSet, control, globalText) {
+  const useGlobal = el('input', { type: 'checkbox', checked: !isSet });
+  const controls = Array.isArray(control) ? control : [control];
+  const sync = () => {
+    for (const c of controls) {
+      for (const input of c.matches?.('input, select') ? [c] : c.querySelectorAll('input, select')) {
+        input.disabled = useGlobal.checked;
+      }
+    }
+  };
+  useGlobal.addEventListener('change', sync);
+  sync();
+  return {
+    node: el('div', { class: 'override' }, ...controls,
+      el('label', { class: 'row muted' }, useGlobal, `Use global (${globalText})`)),
+    isSet: () => !useGlobal.checked,
+  };
+}
+
+function playlistEditor(p, isActive) {
+  const g = state.settings?.playlist || { interval: 0, outputs: [], recency_bias: 1 };
+  const outputs = (state.status?.outputs || []).map(o => o.name);
+
+  const name = el('input', { type: 'text', value: p.name, maxLength: 64 });
+  const order = select(p.order, [['random', 'Random (favouring unseen)'], ['sequential', 'In list order']]);
+
+  const interval = el('input', { type: 'number', min: 0, step: 'any', style: 'width: 120px',
+    value: +(((p.interval ?? g.interval) || 0) / 60).toFixed(2) });
+  const intervalO = overridable(p.interval !== null, [interval, el('span', { class: 'muted', text: 'minutes (0 = no timer)' })],
+    g.interval ? formatDuration(g.interval) : 'off');
+
+  const outBoxes = outputs.map(n => ({
+    name: n, box: el('input', { type: 'checkbox', checked: (p.outputs ?? g.outputs).includes(n) }),
+  }));
+  const outputsO = overridable(p.outputs !== null,
+    outBoxes.length ? outBoxes.map(o => el('label', { class: 'row' }, o.box, o.name)) : [el('span', { class: 'muted', text: 'no outputs' })],
+    g.outputs.length ? g.outputs.join(', ') : 'all outputs');
+
+  const bias = el('input', { type: 'range', min: 0, max: 5, step: 0.5, value: p.recency_bias ?? g.recency_bias ?? 1 });
+  const biasText = el('span', { text: Number(bias.value).toFixed(1) });
+  bias.addEventListener('input', () => { biasText.textContent = Number(bias.value).toFixed(1); });
+  const biasO = overridable(p.recency_bias !== null, [bias, biasText], Number(g.recency_bias ?? 1).toFixed(1));
+
+  const randomize = select(p.randomize_options === null ? '' : String(p.randomize_options), [
+    ['', `Use Scenes setting (${state.settings?.scene.randomize_options ? 'on' : 'off'})`],
+    ['true', 'On'], ['false', 'Off']]);
+
+  const save = async () => {
+    const patch = {
+      order: order.value,
+      interval: intervalO.isSet() ? Math.round(Number(interval.value) * 60) : null,
+      outputs: outputsO.isSet() ? outBoxes.filter(o => o.box.checked).map(o => o.name) : null,
+      recency_bias: biasO.isSet() ? Number(bias.value) : null,
+      randomize_options: randomize.value === '' ? null : randomize.value === 'true',
+    };
+    const newName = name.value.trim();
+    if (newName && newName !== p.name) patch.name = newName;
+    await updatePlaylist(p.name, patch, 'Playlist saved');
+  };
+
+  const settings = el('fieldset', {},
+    el('legend', { text: isActive ? `${p.name} (active)` : p.name }),
+    ...field('Name', name),
+    ...field('Order', order, 'Random draws favour wallpapers not shown in a while; list order steps through the wallpapers below from the top, wrapping around.'),
+    ...field('Change every', intervalO.node),
+    ...field('Outputs', outputsO.node, 'Outputs that follow this playlist; none ticked means every output.'),
+    ...field('Favour unseen', biasO.node, 'Only used by random order. 0 is a uniform draw.'),
+    ...field('Random scene options', randomize, 'Draw random dropdown values (poses, modes) at each launch while this playlist is active.'),
+    el('div', { class: 'form-actions full' },
+      el('button', { class: 'primary', text: 'Save', onclick: save }),
+      el('button', { text: 'Revert', onclick: () => renderPlaylists() }),
+      isActive
+        ? el('button', { text: 'Stop using', onclick: () => setActivePlaylist('') })
+        : el('button', { text: 'Make active', disabled: !p.count, title: p.count ? '' : 'Add wallpapers first', onclick: () => setActivePlaylist(p.name) }),
+      el('span', { class: 'spacer' }),
+      el('button', {
+        class: 'danger', text: 'Delete',
+        onclick: async () => {
+          if (!confirm(`Delete playlist "${p.name}"? The wallpapers themselves are kept.`)) return;
+          if (await attempt(() => api('POST', '/api/playlists/delete', { name: p.name }), 'Playlist deleted')) {
+            state.selectedPlaylist = '';
+            await loadPlaylists();
+            if (state.settings) renderSettings();
+            renderLibrary();
+            refreshStatus();
+          }
+        },
+      })));
+
+  // Wallpapers, in rotation order. Moves and removals save at once.
+  const setIds = ids => updatePlaylist(p.name, { ids });
+  const titleOf = id => state.library.find(i => i.id === id);
+  const rows = p.ids.map((id, index) => {
+    const item = titleOf(id);
+    const move = delta => {
+      const ids = [...p.ids];
+      const [taken] = ids.splice(index, 1);
+      ids.splice(index + delta, 0, taken);
+      setIds(ids);
+    };
+    return el('div', { class: `pl-wall${item ? '' : ' missing'}` },
+      el('span', { class: 'pos', text: `${index + 1}.` }),
+      item ? thumb(item, () => openWallpaper(id)) : el('div', { class: 'thumb' }, el('div', { class: 'noimg', text: 'missing' })),
+      el('span', {
+        class: 'title', text: item ? (item.title || id) : `${id} (not in the library)`,
+        onclick: () => item && openWallpaper(id),
+      }),
+      el('button', { text: '\u2191', title: 'Move up', disabled: index === 0, onclick: () => move(-1) }),
+      el('button', { text: '\u2193', title: 'Move down', disabled: index === p.ids.length - 1, onclick: () => move(1) }),
+      el('button', { text: 'Remove', onclick: () => setIds(p.ids.filter(x => x !== id)) }));
+  });
+
+  const addInput = el('input', { type: 'text', placeholder: 'wallpaper id or title', style: 'flex: 1' });
+  addInput.setAttribute('list', 'playlist-candidates');
+  const candidates = el('datalist', { id: 'playlist-candidates' },
+    ...state.library.filter(i => i.type !== 'unsupported' && !p.ids.includes(i.id))
+      .map(i => el('option', { value: i.id, text: i.title })));
+  const add = () => {
+    const q = addInput.value.trim();
+    if (!q) return;
+    const item = state.library.find(i => i.id === q) ||
+      state.library.find(i => (i.title || '').toLowerCase() === q.toLowerCase());
+    if (!item) { toast('No wallpaper with that id or title', true); return; }
+    updatePlaylist(p.name, { add: [item.id] }, `Added ${item.title || item.id}`);
+  };
+  addInput.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+
+  return [
+    settings,
+    el('fieldset', { class: 'pl-walls-box' },
+      el('legend', { text: `Wallpapers (${p.count})` }),
+      el('div', { class: 'row full' }, addInput, candidates, el('button', { text: 'Add', onclick: add })),
+      el('div', { class: 'help full', text: 'To add many at once, filter the Library and use Add shown.' }),
+      el('div', { class: 'pl-walls full' }, ...rows)),
+  ];
+}
+
 // ---------------------------------------------------------------- settings
 
 function field(label, control, help) {
@@ -563,6 +903,8 @@ function renderSettings() {
       ...field('Mute while other apps play', autoMute, 'Silences wallpaper sound while another application plays audio.'),
       ...field('Now playing for scenes', media, 'Lets native scenes show what your media player plays (title, artist, album art colours).')),
     el('fieldset', {}, el('legend', { text: 'Rotation' }),
+      state.playlists.active ? el('div', { class: 'help full', style: 'margin-top: 0',
+        text: `Playlist "${state.playlists.active}" is active: rotation uses only its wallpapers, and its own settings (Playlists tab) override these.` }) : null,
       ...field('Interval (minutes)', interval, '0 turns rotation off. Enable wallpapers in the Library tab.'),
       ...field('Rotating outputs', el('div', { class: 'row' },
         ...(rotateOutputs.length ? rotateOutputs.map(r => el('label', { class: 'row' }, r.box, r.name)) : [el('span', { class: 'muted', text: 'no outputs' })])),
@@ -666,6 +1008,23 @@ async function init() {
     document.getElementById(id).addEventListener('input', renderLibrary);
   }
   document.getElementById('enable-shown').addEventListener('click', () => bulkEnable(true));
+  document.getElementById('filter-playlist').addEventListener('input', renderLibrary);
+  document.getElementById('playlist-visible').addEventListener('click', e => {
+    e.stopPropagation();
+    const menu = document.getElementById('menu');
+    if (menu.classList.contains('hidden')) visibleMenu(); else closeMenu();
+  });
+  document.addEventListener('click', e => {
+    if (!document.getElementById('menu').contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  window.addEventListener('resize', closeMenu);
+  // Page scrolling closes it; scrolling a long menu itself does not.
+  document.addEventListener('scroll', e => {
+    if (!document.getElementById('menu').contains(e.target)) closeMenu();
+  }, true);
+  document.getElementById('new-playlist').addEventListener('click', () => createPlaylist());
+  document.getElementById('active-playlist').addEventListener('change', e => setActivePlaylist(e.target.value));
   document.getElementById('disable-shown').addEventListener('click', () => bulkEnable(false));
   document.getElementById('btn-next').addEventListener('click', () => runAction('next', 'Next wallpaper'));
   document.getElementById('btn-pause').addEventListener('click', () =>
@@ -679,8 +1038,10 @@ async function init() {
   await attempt(async () => {
     await refreshStatus();
     state.settings = await api('GET', '/api/settings');  // blur setting before the grid
+    await loadPlaylists();  // before the grid: the playlist filter reads it
     await loadLibrary();
     renderSettings();
+    renderPlaylists();      // thumbnails need the library
   });
   setInterval(refreshStatus, 5000);
 }

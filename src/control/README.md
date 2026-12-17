@@ -32,5 +32,14 @@ IPC socket (`handleIpc`, desktop-canvasctl) and the browser settings UI
   restarts, rescans, `Rotator::refresh`, mute, assignments, blacklist).
   `playlist.recency_bias` (0..5) is reported by `settings()` and takes
   effect at the next rotation pick.
+- Named playlists: `playlists()`, `createPlaylist`, `updatePlaylist`
+  (rename, replace / add / remove ids, order, per playlist overrides where
+  null clears one), `deletePlaylist`, `setActivePlaylist`. Patches are
+  validated on a copy of the config, so a bad value changes nothing.
+  Switching the active playlist calls `Rotator::restart()` so the screens
+  move to it at once; edits to the active playlist refresh, re-arm or
+  restart rotation as listed in `Controller.h`, and removing the wallpaper
+  on screen from it advances. Deleting the active playlist falls back to
+  the enabled wallpapers.
   UI port / enabled changes return a note that they apply after a daemon
   restart.

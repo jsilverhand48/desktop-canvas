@@ -234,7 +234,7 @@ void InstanceManager::startInstance(const std::vector<std::string>& group,
             std::map<std::string, std::string> pinned;
             for (const auto& [name, value] : resolveSceneProperties(
                      readUserProperties(info.payloadDir()), resolvePins, settings.allowed,
-                     config_.sceneRandomizeOptions, config_.sceneIncludeNsfwOptions,
+                     config_.randomizeOptions(), config_.sceneIncludeNsfwOptions,
                      optionRng_)) {
                 // Preset values are already in --preset (in the page's form).
                 if (info.presetValues.count(name) && !settings.properties.count(name)) continue;
@@ -322,7 +322,7 @@ std::shared_ptr<WallpaperInstance> InstanceManager::makeSceneInstance(
     for (const auto& [name, value] : settings.properties) pinned[name] = value;
     PropertyList properties = resolveSceneProperties(
         readUserProperties(info.payloadDir()), pinned, settings.allowed,
-        config_.sceneRandomizeOptions, config_.sceneIncludeNsfwOptions,
+        config_.randomizeOptions(), config_.sceneIncludeNsfwOptions,
         optionRng_);
     for (const auto& [name, value] : properties)
         log::info() << "scene " << info.id << ": " << name << "=" << value;

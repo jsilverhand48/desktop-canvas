@@ -12,7 +12,8 @@ The settings UI's server side.
   `hostAllowed`, `originAllowed` and `mimeType` are pure functions covered
   by `claude_tests/test_http.cpp`.
 - `WebApi` routes: JSON API under `/api/` (documented in `WebApi.h`) mapped
-  onto `control/Controller`, `/preview/<id>` (only the item's own declared
+  onto `control/Controller` (named playlists under `/api/playlists`, with
+  playlist names carried in JSON bodies rather than paths), `/preview/<id>` (only the item's own declared
   preview file, resolved inside its directory), and static UI files (plain
   file names only) from the directory found by `findUiDir()`:
   `$CANVAS_UI_DIR`, `<exe>/../share/desktop-canvas/ui`, the install prefix,

@@ -31,6 +31,17 @@
 //     "outputs": ["DP-5"],                          // [] = every output
 //     "recency_bias": 1.0                           // 0 = uniform, max 5
 //   },
+//   "playlists": {                                // named rotation pools
+//     "Chill": {
+//       "ids": ["3826693905", "1049326028"],      // ordered, no duplicates
+//       "order": "random",                        // random | sequential
+//       "interval": 300,                          // optional, else global
+//       "outputs": ["DP-6"],                      // optional, else global
+//       "recency_bias": 2.0,                      // optional, else global
+//       "randomize_options": true                 // optional, else scene's
+//     }
+//   },
+//   "active_playlist": "Chill",                   // "" = enabled wallpapers
 //   "wallpapers": {                               // per wallpaper choices
 //     "3826693905": {
 //       "enabled": true,                          // in the rotation pool
@@ -42,7 +53,15 @@
 //          "blur_mature": true}                   // blur rated previews
 // }
 //
-// The rotation pool is every wallpaper with "enabled": true. Older configs
+// The rotation pool is every wallpaper with "enabled": true, unless
+// "active_playlist" names an entry of "playlists": then rotation cycles only
+// through that playlist's ids, and each optional setting the playlist
+// carries (interval, outputs, recency_bias, randomize_options) replaces the
+// global one while it is active. The rotation*() accessors resolve this, so
+// Rotator and InstanceManager never look at the raw fields directly. An
+// "active_playlist" naming a missing playlist is cleared on load. Order
+// "sequential" walks the ids in list order (wrapping) instead of drawing at
+// random. Older configs
 // pointed "playlist.file" at an external ids list; load() imports it once
 // into "wallpapers" (see importedPlaylistFrom) and the key is not written
 // back.
@@ -78,6 +97,7 @@
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -146,6 +166,34 @@ struct Config {
     // (picks since it last showed) ^ bias. 0 = uniform, clamped 0..5.
     double playlistRecencyBias = 1.0;
     static constexpr double kMaxRecencyBias = 5.0;
+
+    // Named rotation pools (see the header comment). Unset optionals fall
+    // back to the global playlist / scene settings.
+    struct PlaylistSettings {
+        std::vector<std::string> ids;  // ordered, duplicates dropped
+        std::string order = "random";  // random | sequential
+        std::optional<int> interval;   // seconds; 0 = no rotation
+        std::optional<std::vector<std::string>> outputs;
+        std::optional<double> recencyBias;
+        std::optional<bool> randomizeOptions;
+    };
+    std::map<std::string, PlaylistSettings> playlists;  // key: name
+    std::string activePlaylist;  // "" = the enabled wallpapers
+    static constexpr size_t kMaxPlaylistName = 64;
+    // Playlist names: 1..64 chars, no control characters, not only spaces.
+    static bool validPlaylistName(const std::string& name);
+
+    // The active playlist, or null when none is (or it does not exist).
+    const PlaylistSettings* active() const;
+    // What rotation uses right now: the active playlist's ids and settings,
+    // each falling back to the global value.
+    std::vector<std::string> rotationIds() const;
+    int rotationInterval() const;
+    const std::vector<std::string>& rotationOutputs() const;
+    double rotationRecencyBias() const;
+    bool rotationSequential() const;
+    // scene.randomize_options, unless the active playlist overrides it.
+    bool randomizeOptions() const;
 
     // Browser settings UI served by the daemon on 127.0.0.1:uiPort.
     bool uiEnabled = true;

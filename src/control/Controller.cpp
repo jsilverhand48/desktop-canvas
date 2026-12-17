@@ -127,9 +127,13 @@ json Controller::status() const {
             {"paused", paused_},
             {"rotation",
              {{"active", rotator_.active()},
-              {"interval", config_.playlistInterval},
-              {"outputs", config_.playlistOutputs},
+              {"interval", config_.rotationInterval()},
+              {"outputs", config_.rotationOutputs()},
               {"enabled", config_.enabledIds().size()},
+              {"playlist", config_.activePlaylist},
+              {"pool", config_.rotationIds().size()},
+              {"order", config_.rotationSequential() ? "sequential"
+                                                     : "random"},
               {"current", rotator_.current()},
               {"next_in", rotator_.secondsRemaining()}}},
             {"library_revision", manager_.libraryRevision()},
@@ -441,7 +445,7 @@ bool Controller::updateSettings(const json& patch, std::string& error,
     if (rescan) manager_.rescan();
     if (restart || rescan) manager_.restartAll();
     if (rotation) {
-        if (config_.playlistInterval <= 0) {
+        if (config_.rotationInterval() <= 0) {
             rotator_.stop();
         } else {
             rotator_.refresh(rearm);
@@ -584,6 +588,203 @@ bool Controller::setEnabled(const std::vector<std::string>& ids,
     return true;
 }
 
+json Controller::playlists() const {
+    json items = json::array();
+    for (const auto& [name, p] : config_.playlists) {
+        json item = {{"name", name},
+                     {"ids", p.ids},
+                     {"count", p.ids.size()},
+                     {"order", p.order},
+                     {"interval", nullptr},
+                     {"outputs", nullptr},
+                     {"recency_bias", nullptr},
+                     {"randomize_options", nullptr}};
+        if (p.interval) item["interval"] = *p.interval;
+        if (p.outputs) item["outputs"] = *p.outputs;
+        if (p.recencyBias) item["recency_bias"] = *p.recencyBias;
+        if (p.randomizeOptions) item["randomize_options"] = *p.randomizeOptions;
+        items.push_back(std::move(item));
+    }
+    return {{"active", config_.activePlaylist}, {"items", items}};
+}
+
+bool Controller::applyPlaylistPatch(const json& patch, Config& cfg,
+                                    const std::string& name,
+                                    std::string& newName,
+                                    std::string& error) const {
+    auto& pl = cfg.playlists[name];
+    try {
+        if (patch.contains("name")) {
+            newName = patch["name"].get<std::string>();
+            if (!Config::validPlaylistName(newName)) {
+                error = "playlist names are 1..64 visible characters";
+                return false;
+            }
+            if (newName != name && cfg.playlists.count(newName)) {
+                error = "a playlist named " + newName + " already exists";
+                return false;
+            }
+        }
+        auto addIds = [&](const std::vector<std::string>& ids) {
+            for (const auto& id : ids)
+                if (!id.empty() &&
+                    std::find(pl.ids.begin(), pl.ids.end(), id) == pl.ids.end())
+                    pl.ids.push_back(id);
+        };
+        std::vector<std::string> list;
+        if (patch.contains("ids")) {
+            if (!stringList(patch, "ids", list, error)) return false;
+            pl.ids.clear();
+            addIds(list);
+        }
+        if (patch.contains("add")) {
+            if (!stringList(patch, "add", list, error)) return false;
+            addIds(list);
+        }
+        if (patch.contains("remove")) {
+            if (!stringList(patch, "remove", list, error)) return false;
+            std::erase_if(pl.ids, [&](const std::string& id) {
+                return std::find(list.begin(), list.end(), id) != list.end();
+            });
+        }
+        if (patch.contains("order")) {
+            std::string order = patch["order"].get<std::string>();
+            if (order != "random" && order != "sequential") {
+                error = "order must be random or sequential";
+                return false;
+            }
+            pl.order = order;
+        }
+        if (patch.contains("interval")) {
+            if (patch["interval"].is_null()) {
+                pl.interval.reset();
+            } else {
+                int i = patch["interval"].get<int>();
+                if (i < 0) {
+                    error = "interval must be >= 0";
+                    return false;
+                }
+                pl.interval = i;
+            }
+        }
+        if (patch.contains("outputs")) {
+            if (patch["outputs"].is_null()) {
+                pl.outputs.reset();
+            } else {
+                std::vector<std::string> outs;
+                if (!stringList(patch, "outputs", outs, error)) return false;
+                pl.outputs = outs;
+            }
+        }
+        if (patch.contains("recency_bias")) {
+            if (patch["recency_bias"].is_null()) {
+                pl.recencyBias.reset();
+            } else {
+                double b = patch["recency_bias"].get<double>();
+                if (!(b >= 0.0 && b <= Config::kMaxRecencyBias)) {
+                    error = "recency_bias must be 0..5";
+                    return false;
+                }
+                pl.recencyBias = b;
+            }
+        }
+        if (patch.contains("randomize_options")) {
+            if (patch["randomize_options"].is_null())
+                pl.randomizeOptions.reset();
+            else
+                pl.randomizeOptions = patch["randomize_options"].get<bool>();
+        }
+    } catch (const json::exception&) {
+        error = "a playlist setting has the wrong type";
+        return false;
+    }
+    return true;
+}
+
+bool Controller::createPlaylist(const std::string& name, const json& patch,
+                                std::string& error) {
+    if (!Config::validPlaylistName(name)) {
+        error = "playlist names are 1..64 visible characters";
+        return false;
+    }
+    if (config_.playlists.count(name)) {
+        error = "a playlist named " + name + " already exists";
+        return false;
+    }
+    Config next = config_;
+    std::string newName = name;
+    json body = patch;
+    body.erase("name");  // the name is the argument
+    if (!applyPlaylistPatch(body, next, name, newName, error)) return false;
+    config_ = std::move(next);
+    return save(error);
+}
+
+bool Controller::updatePlaylist(const std::string& name, const json& patch,
+                                std::string& error) {
+    auto old = config_.playlists.find(name);
+    if (old == config_.playlists.end()) {
+        error = "no playlist named " + name;
+        return false;
+    }
+    const Config::PlaylistSettings before = old->second;
+    Config next = config_;
+    std::string newName = name;
+    if (!applyPlaylistPatch(patch, next, name, newName, error)) return false;
+    bool isActive = next.activePlaylist == name;
+    if (newName != name) {
+        next.playlists[newName] = std::move(next.playlists[name]);
+        next.playlists.erase(name);
+        if (isActive) next.activePlaylist = newName;
+    }
+    config_ = std::move(next);
+    if (!save(error)) return false;
+    if (!isActive) return true;
+
+    // Live effect on the rotation running from this playlist.
+    const auto& after = config_.playlists[newName];
+    if (after.outputs != before.outputs) {
+        rotator_.restart();
+    } else if (after.interval != before.interval) {
+        if (config_.rotationInterval() <= 0) rotator_.refresh();
+        else rotator_.refresh(true);
+    } else if (after.ids != before.ids) {
+        rotator_.refresh();
+    }
+    const std::string& cur = rotator_.current();
+    if (after.ids != before.ids && !after.ids.empty() && !cur.empty() &&
+        std::find(after.ids.begin(), after.ids.end(), cur) == after.ids.end())
+        rotator_.advance();  // the wallpaper on screen left the playlist
+    return true;
+}
+
+bool Controller::deletePlaylist(const std::string& name,
+                                std::string& error) {
+    if (!config_.playlists.count(name)) {
+        error = "no playlist named " + name;
+        return false;
+    }
+    bool wasActive = config_.activePlaylist == name;
+    config_.playlists.erase(name);
+    if (wasActive) config_.activePlaylist.clear();
+    if (!save(error)) return false;
+    if (wasActive) rotator_.restart();
+    return true;
+}
+
+bool Controller::setActivePlaylist(const std::string& name,
+                                   std::string& error) {
+    if (!name.empty() && !config_.playlists.count(name)) {
+        error = "no playlist named " + name;
+        return false;
+    }
+    if (name == config_.activePlaylist) return true;
+    config_.activePlaylist = name;
+    if (!save(error)) return false;
+    rotator_.restart();
+    return true;
+}
+
 bool Controller::show(const std::string& id, const std::string& output,
                       std::string& error) {
     if (!manager_.usable(id)) {
@@ -601,8 +802,9 @@ bool Controller::action(const std::string& name, std::string& error) {
         return false;
     }
     if (name == "next") {
-        if (config_.enabledIds().empty()) {
-            error = "no wallpapers are enabled for rotation";
+        if (config_.rotationIds().empty()) {
+            error = config_.active() ? "the active playlist is empty"
+                                     : "no wallpapers are enabled for rotation";
             return false;
         }
         rotator_.advance();
@@ -636,10 +838,11 @@ std::string Controller::handleIpc(const std::string& line) {
         json s = status();
         reply["running"] = s["running"];
         reply["enabled"] = s["rotation"]["enabled"];
-        reply["interval"] = config_.playlistInterval;
+        reply["interval"] = config_.rotationInterval();
         reply["rotating"] = rotator_.active();
         reply["next_in"] = rotator_.secondsRemaining();
-        reply["rotate_outputs"] = config_.playlistOutputs;
+        reply["rotate_outputs"] = config_.rotationOutputs();
+        reply["playlist"] = config_.activePlaylist;
         reply["ui"] = uiUrl_;
     } else if (cmd == "list") {
         reply["items"] = library();
@@ -669,6 +872,10 @@ std::string Controller::handleIpc(const std::string& line) {
                 reply["imported"] = list.size();
             }
         }
+    } else if (cmd == "playlists") {
+        reply["playlists"] = playlists();
+    } else if (cmd == "use_playlist") {
+        if (!setActivePlaylist(req.value("name", ""), error)) fail();
     } else if (cmd == "rotate") {
         json patch = {{"playlist",
                        {{"interval",
@@ -677,9 +884,10 @@ std::string Controller::handleIpc(const std::string& line) {
         std::vector<std::string> notes;
         if (!updateSettings(patch, error, notes)) {
             fail();
-        } else if (config_.playlistInterval > 0 &&
-                   config_.enabledIds().empty()) {
-            error = "no wallpapers are enabled for rotation";
+        } else if (config_.rotationInterval() > 0 &&
+                   config_.rotationIds().empty()) {
+            error = config_.active() ? "the active playlist is empty"
+                                     : "no wallpapers are enabled for rotation";
             fail();
         }
     } else if (cmd == "next") {

@@ -36,21 +36,26 @@ bool Rotator::start() {
     }
     dueAtMs_ = 0;
     loadHistory();
-    playlist_.setIds(config_.enabledIds());
-    if (config_.playlistInterval <= 0) {
+    playlist_.setIds(config_.rotationIds());
+    if (config_.rotationInterval() <= 0) {
         log::info() << playlist_.size()
                     << " wallpaper(s) enabled; rotation is off (interval 0)";
         return true;
     }
     if (playlist_.empty()) {
-        log::info() << "no wallpapers enabled; rotation not started";
+        log::info() << (config_.active() ? "playlist \"" + config_.activePlaylist + "\" is empty"
+                                         : std::string("no wallpapers enabled"))
+                    << "; rotation not started";
         return true;
     }
-    log::info() << "rotating " << playlist_.size() << " wallpaper(s) every "
-                << config_.playlistInterval << "s across "
-                << (config_.playlistOutputs.empty()
+    log::info() << "rotating " << playlist_.size() << " wallpaper(s)"
+                << (config_.active() ? " from playlist \"" + config_.activePlaylist + "\""
+                                     : std::string())
+                << " every "
+                << config_.rotationInterval() << "s across "
+                << (config_.rotationOutputs().empty()
                         ? std::string("all outputs")
-                        : std::to_string(config_.playlistOutputs.size()) +
+                        : std::to_string(config_.rotationOutputs().size()) +
                               " output(s)");
     // Apply a first pick immediately: waiting a whole interval before
     // anything changes makes a fresh --rotate look broken.
@@ -60,8 +65,8 @@ bool Rotator::start() {
 
 void Rotator::refresh(bool rearm) {
     loadHistory();
-    playlist_.setIds(config_.enabledIds());
-    if (config_.playlistInterval <= 0 || playlist_.empty()) {
+    playlist_.setIds(config_.rotationIds());
+    if (config_.rotationInterval() <= 0 || playlist_.empty()) {
         if (timer_) {
             loop_.cancelTimer(timer_);
             timer_ = 0;
@@ -74,6 +79,14 @@ void Rotator::refresh(bool rearm) {
     } else if (!timer_ || rearm) {
         arm();
     }
+}
+
+void Rotator::restart() {
+    current_.clear();
+    manager_.clearOverrides();
+    start();
+    if (current_.empty() && config_.active() && !playlist_.empty()) tick();
+    if (current_.empty()) manager_.apply();
 }
 
 void Rotator::stop() {
@@ -99,7 +112,7 @@ void Rotator::arm() {
         loop_.cancelTimer(timer_);
         timer_ = 0;
     }
-    uint64_t ms = static_cast<uint64_t>(config_.playlistInterval) * 1000;
+    uint64_t ms = static_cast<uint64_t>(config_.rotationInterval()) * 1000;
     dueAtMs_ = nowMs() + ms;
     timer_ = loop_.addTimer(ms, [this] {
         timer_ = 0;  // one shot fired; tick re-arms
@@ -108,30 +121,32 @@ void Rotator::arm() {
 }
 
 void Rotator::tick() {
-    std::string id = playlist_.pick(
-        current_, [this](const std::string& c) { return manager_.usable(c); },
-        config_.playlistRecencyBias);
+    auto usable = [this](const std::string& c) { return manager_.usable(c); };
+    std::string id =
+        config_.rotationSequential()
+            ? playlist_.pickInOrder(current_, usable)
+            : playlist_.pick(current_, usable, config_.rotationRecencyBias());
     if (!id.empty()) {
         auto path = historyPath();
         if (!path.empty()) playlist_.saveHistory(path);
     }
     if (id.empty()) {
         log::warn() << "no usable wallpaper among " << playlist_.size()
-                    << " enabled id(s) (checked against the library)";
+                    << " rotation id(s) (checked against the library)";
     } else if (id != current_) {
         current_ = id;
         // Every rotating output shows the same pick. With no explicit output
         // list the override goes under "*" so hotplugged outputs join the
         // rotation without waiting for the next tick.
-        if (config_.playlistOutputs.empty()) {
+        if (config_.rotationOutputs().empty()) {
             manager_.setOverride("*", id);
         } else {
-            for (const auto& name : config_.playlistOutputs)
+            for (const auto& name : config_.rotationOutputs())
                 manager_.setOverride(name, id);
         }
         log::info() << "rotated to wallpaper " << id;
         manager_.apply();
-    } else if (config_.sceneRandomizeOptions) {
+    } else if (config_.randomizeOptions()) {
         // Only one usable wallpaper: relaunch it so a fresh random variant
         // (pose, mode) is drawn instead of the tick doing nothing.
         log::info() << "rotation relaunching " << id << " for a new variant";
@@ -139,7 +154,7 @@ void Rotator::tick() {
     }
     // Re-arm even when the pick failed so a library that appears later (or a
     // reload that fixes the ids) resumes rotating on its own.
-    if (config_.playlistInterval > 0) arm();
+    if (config_.rotationInterval() > 0) arm();
 }
 
 std::filesystem::path Rotator::historyPath() const {

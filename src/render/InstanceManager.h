@@ -227,7 +227,8 @@ private:
     std::vector<ToplevelInfo> toplevels_;
     std::set<std::string> covered_;
     std::map<const WallpaperInstance*, bool> pauseApplied_;
-    // Draws random scene variants when config_.sceneRandomizeOptions is on.
+    // Draws random scene variants when config_.randomizeOptions() is on
+    // (scene.randomize_options or the active playlist's override).
     std::mt19937 optionRng_{std::random_device{}()};
     // Declared before slots_ so instances, which borrow these surfaces, are
     // destroyed first.

@@ -96,6 +96,8 @@ can:
 - edit every other setting: FPS, scaling, layer, audio, rotation interval
   and outputs, per output assignments, the assets path, library
   folders, the broken list
+- create and manage named playlists (Playlists tab) and choose which one
+  the backgrounds cycle through
 - show a wallpaper now, skip to the next one, pause, mute, restart
 
 The library follows the Steam folder on its own: wallpapers you subscribe
@@ -137,6 +139,32 @@ desktop-canvasctl rotate off          # stop, keep the enabled set
 desktop-canvasctl next                # skip to the next wallpaper now
 desktop-canvasctl status              # interval, seconds remaining, UI address
 ```
+
+### Playlists
+
+Named playlists let you keep several rotation pools (say "Calm" and
+"Anime") and switch between them. Create them in the settings UI's
+**Playlists** tab, then add wallpapers by right clicking them in the
+Library, all at once with the Library's **Add visible to playlist** button
+(it works on whatever the search and filters show), from a wallpaper's
+panel, or in the Playlists tab itself. Pick one under **Rotate
+from** and the backgrounds cycle only through that playlist; choose "All
+enabled wallpapers" to go back.
+
+Each playlist can override the global rotation settings while it is
+active: order (random, favouring wallpapers not shown in a while, or in
+list order), interval, which outputs rotate, how strongly to favour unseen
+wallpapers, and random scene options. Settings left on "Use global" follow
+the Settings tab. From the command line:
+
+```
+desktop-canvasctl playlists           # list them, * marks the active one
+desktop-canvasctl use Calm            # rotate only through "Calm"
+desktop-canvasctl use none            # back to the enabled wallpapers
+```
+
+In `config.json` they live under `"playlists"` with `"active_playlist"`
+naming the selected one (see `src/config/Config.h` for every key).
 
 Older versions kept the ids in a separate file (`playlist.file`, typically
 `~/.config/wallpaper-engine/ids.txt`). On first start the daemon imports it

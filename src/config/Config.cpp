@@ -154,6 +154,34 @@ Config Config::load(const fs::path& path) {
             cfg.wallpapers[id] = std::move(s);
         }
     }
+    if (j.contains("playlists") && j["playlists"].is_object()) {
+        for (const auto& [name, pj] : j["playlists"].items()) {
+            if (!pj.is_object() || !validPlaylistName(name)) continue;
+            PlaylistSettings pl;
+            std::set<std::string> seen;
+            if (pj.contains("ids") && pj["ids"].is_array())
+                for (const auto& id : pj["ids"])
+                    if (id.is_string() && seen.insert(id.get<std::string>()).second)
+                        pl.ids.push_back(id.get<std::string>());
+            if (pj.value("order", "") == "sequential") pl.order = "sequential";
+            if (pj.contains("interval") && pj["interval"].is_number_integer())
+                pl.interval = std::max(0, pj["interval"].get<int>());
+            if (pj.contains("outputs") && pj["outputs"].is_array()) {
+                pl.outputs.emplace();
+                for (const auto& o : pj["outputs"])
+                    if (o.is_string()) pl.outputs->push_back(o.get<std::string>());
+            }
+            if (pj.contains("recency_bias") && pj["recency_bias"].is_number())
+                pl.recencyBias = std::clamp(pj["recency_bias"].get<double>(),
+                                            0.0, kMaxRecencyBias);
+            if (pj.contains("randomize_options") &&
+                pj["randomize_options"].is_boolean())
+                pl.randomizeOptions = pj["randomize_options"].get<bool>();
+            cfg.playlists[name] = std::move(pl);
+        }
+    }
+    cfg.activePlaylist = j.value("active_playlist", std::string());
+    if (!cfg.playlists.count(cfg.activePlaylist)) cfg.activePlaylist.clear();
     if (j.contains("ui") && j["ui"].is_object()) {
         cfg.uiEnabled = j["ui"].value("enabled", cfg.uiEnabled);
         cfg.uiPort = j["ui"].value("port", cfg.uiPort);
@@ -209,6 +237,53 @@ std::vector<std::string> Config::enabledIds() const {
     return ids;
 }
 
+bool Config::validPlaylistName(const std::string& name) {
+    if (name.empty() || name.size() > kMaxPlaylistName) return false;
+    bool visible = false;
+    for (unsigned char c : name) {
+        if (c < 0x20 || c == 0x7f) return false;
+        if (c != ' ') visible = true;
+    }
+    return visible;
+}
+
+const Config::PlaylistSettings* Config::active() const {
+    if (activePlaylist.empty()) return nullptr;
+    auto it = playlists.find(activePlaylist);
+    return it == playlists.end() ? nullptr : &it->second;
+}
+
+std::vector<std::string> Config::rotationIds() const {
+    if (const auto* p = active()) return p->ids;
+    return enabledIds();
+}
+
+int Config::rotationInterval() const {
+    const auto* p = active();
+    return p && p->interval ? *p->interval : playlistInterval;
+}
+
+const std::vector<std::string>& Config::rotationOutputs() const {
+    const auto* p = active();
+    return p && p->outputs ? *p->outputs : playlistOutputs;
+}
+
+double Config::rotationRecencyBias() const {
+    const auto* p = active();
+    return p && p->recencyBias ? *p->recencyBias : playlistRecencyBias;
+}
+
+bool Config::rotationSequential() const {
+    const auto* p = active();
+    return p && p->order == "sequential";
+}
+
+bool Config::randomizeOptions() const {
+    const auto* p = active();
+    return p && p->randomizeOptions ? *p->randomizeOptions
+                                    : sceneRandomizeOptions;
+}
+
 bool Config::save(const fs::path& path) const {
     json j;
     j["content_roots"] = json::array();
@@ -242,6 +317,16 @@ bool Config::save(const fs::path& path) const {
                                {"properties", w.properties},
                                {"allowed", w.allowed}};
     }
+    j["playlists"] = json::object();
+    for (const auto& [name, p] : playlists) {
+        json pj = {{"ids", p.ids}, {"order", p.order}};
+        if (p.interval) pj["interval"] = *p.interval;
+        if (p.outputs) pj["outputs"] = *p.outputs;
+        if (p.recencyBias) pj["recency_bias"] = *p.recencyBias;
+        if (p.randomizeOptions) pj["randomize_options"] = *p.randomizeOptions;
+        j["playlists"][name] = std::move(pj);
+    }
+    j["active_playlist"] = activePlaylist;
     j["ui"] = {{"enabled", uiEnabled},
                {"port", uiPort},
                {"blur_mature", uiBlurMature}};

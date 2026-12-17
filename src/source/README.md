@@ -36,7 +36,9 @@ Workshop content scanning and the user's rotation playlist.
   showed) ^ bias, an id never drawn counting as the oldest, so a wallpaper
   that just showed is unlikely and one unseen for long is likely; bias 0 is
   uniform. `loadHistory()` / `saveHistory()` persist the pick counter and
-  per id last pick as JSON.
+  per id last pick as JSON. `pickInOrder()` is the sequential alternative
+  for playlists with `"order": "sequential"`: the next usable id after the
+  one showing, in list order, wrapping.
   Used by `render/Rotator`, `config/Config` (import) and `control/`.
 - `SceneOptions` reads every user property a scene declares in
   `project.json` (dropdowns, sliders, toggles, colours, text, headings) for

@@ -22,6 +22,20 @@ HTML, CSS and JavaScript: no framework, no build step.
     display condition is false for the pinned values are hidden (their pins
     are kept) and appear after saving the values they depend on. Save can
     relaunch the wallpaper if it is showing.
+  - Playlists tab: create, rename and delete named playlists, pick the
+    active one ("Rotate from"; backgrounds then cycle only through it), and
+    per playlist settings that override the global rotation ones while it
+    is active (order random / in list order, interval, outputs, favour
+    unseen, random scene options; "Use global" leaves one unset). The
+    wallpaper list keeps rotation order with move up / down and remove, and
+    takes new wallpapers by id or title. Library: right click a card for
+    a menu that adds it to or removes it from each playlist (a tick marks
+    membership), starts a new playlist with it, opens it or shows it now;
+    the toolbar has a playlist filter and an "Add visible to playlist"
+    button whose menu adds every visible wallpaper to a playlist, starts a
+    new one with them, or removes them from one. The wallpaper drawer also
+    has a checkbox per playlist. Both menus share one popup (`openMenu`). The status line names the active
+    playlist, and the Rotation settings say when one overrides them.
   - Settings: every global setting grouped (display, audio, rotation
     (interval, outputs, and a "Favour unseen wallpapers" slider for
     `playlist.recency_bias`, 0 to 5),

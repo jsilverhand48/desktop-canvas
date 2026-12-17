@@ -11,11 +11,15 @@
 //   desktop-canvasctl enable <id ...> | disable <id ...>
 //   desktop-canvasctl playlist <file|none>   import ids file / disable all
 //   desktop-canvasctl rotate <seconds|off> [output ...]
+//   desktop-canvasctl playlists               named playlists, * = active
+//   desktop-canvasctl use <playlist name|none>  rotate from that playlist
 //   desktop-canvasctl next
 //   desktop-canvasctl pause | resume | mute | unmute | reload | restart | quit
 //
-// The rotation pool is the enabled wallpapers in config.json; the browser
-// settings UI (address shown by `status`) edits the same state.
+// The rotation pool is the enabled wallpapers in config.json, or the active
+// named playlist when one is selected (`use`). Playlists are created and
+// edited in the browser settings UI (address shown by `status`), which
+// edits the same state.
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -36,13 +40,15 @@ namespace {
 
 int usage() {
     std::cerr << "usage: desktop-canvasctl <status|list|set|enable|disable|"
-                 "playlist|rotate|next|pause|resume|mute|unmute|reload|"
+                 "playlist|playlists|use|rotate|next|pause|resume|mute|unmute|reload|"
                  "restart|quit> [args] [--json]\n"
                  "       desktop-canvasctl set <output|*> <wallpaper id|none>\n"
                  "       desktop-canvasctl enable <id ...> | disable <id ...>\n"
                  "       desktop-canvasctl playlist <file|none>  "
                  "(import ids into the enabled set | disable all)\n"
                  "       desktop-canvasctl rotate <seconds|off> [output ...]\n"
+                 "       desktop-canvasctl playlists\n"
+                 "       desktop-canvasctl use <playlist name|none>\n"
                  "       desktop-canvasctl next\n";
     return 2;
 }
@@ -125,6 +131,14 @@ int main(int argc, char** argv) {
     } else if (cmd == "playlist") {
         if (args.size() != 2) return usage();
         request["file"] = args[1] == "none" ? "" : args[1];
+    } else if (cmd == "use") {
+        // The rest of the line is the name, so names with spaces work
+        // unquoted.
+        if (args.size() < 2) return usage();
+        std::string name = args[1];
+        for (size_t i = 2; i < args.size(); i++) name += " " + args[i];
+        request = {{"cmd", "use_playlist"},
+                   {"name", args.size() == 2 && name == "none" ? "" : name}};
     } else if (cmd == "rotate") {
         if (args.size() < 2) return usage();
         int seconds = 0;
@@ -141,6 +155,7 @@ int main(int argc, char** argv) {
         request["outputs"] = std::vector<std::string>(args.begin() + 2,
                                                       args.end());
     } else if (cmd != "status" && cmd != "list" && cmd != "next" &&
+               cmd != "playlists" &&
                cmd != "pause" &&
                cmd != "resume" && cmd != "mute" && cmd != "unmute" &&
                cmd != "reload" && cmd != "restart" && cmd != "quit") {
@@ -169,8 +184,12 @@ int main(int argc, char** argv) {
             for (const auto& [output, id] : j["running"].items())
                 std::cout << output << ": " << id.get<std::string>() << "\n";
         }
-        std::cout << "enabled for rotation: " << j.value("enabled", 0)
-                  << " wallpaper(s)\n";
+        std::string active = j.value("playlist", "");
+        if (active.empty())
+            std::cout << "enabled for rotation: " << j.value("enabled", 0)
+                      << " wallpaper(s)\n";
+        else
+            std::cout << "active playlist: " << active << "\n";
         {
             if (j.value("rotating", false)) {
                 auto outputs = j.value("rotate_outputs",
@@ -195,6 +214,20 @@ int main(int argc, char** argv) {
     } else if (cmd == "playlist" && j.contains("imported")) {
         std::cout << "enabled " << j.value("imported", 0)
                   << " wallpaper(s) from the file\n";
+    } else if (cmd == "playlists") {
+        const json& pl = j.value("playlists", json::object());
+        std::string active = pl.value("active", "");
+        const json items = pl.value("items", json::array());
+        if (items.empty()) std::cout << "no playlists\n";
+        for (const auto& item : items) {
+            std::string name = item.value("name", "");
+            std::cout << (name == active ? "* " : "  ") << name << "  ("
+                      << item.value("count", 0) << " wallpaper(s), "
+                      << item.value("order", "random");
+            if (item.contains("interval") && item["interval"].is_number())
+                std::cout << ", every " << item["interval"].get<int>() << "s";
+            std::cout << ")\n";
+        }
     } else if (cmd == "list") {
         for (const auto& item : j.value("items", json::array())) {
             std::cout << std::left << std::setw(12)

@@ -1,13 +1,20 @@
-// Timed wallpaper rotation over the enabled wallpapers in config.
+// Timed wallpaper rotation over the enabled wallpapers in config, or over
+// the active playlist when one is selected.
 //
-// Every `interval` seconds a random id is drawn from config "wallpapers"
-// entries with enabled == true (Config::enabledIds) and pushed
+// Every `interval` seconds an id is drawn from the rotation pool
+// (Config::rotationIds: the active playlist's ids, else the "wallpapers"
+// entries with enabled == true) and pushed
 // into InstanceManager as a runtime override, which reconciles instances the
 // same way an IPC "set" would. Config is never rewritten by a tick: the
 // picks live only in the override map (see InstanceManager::setOverride), so
 // stopping rotation restores whatever the user had assigned.
 //
-// Scope: all rotating outputs show the SAME pick. config.playlistOutputs
+// Interval, outputs, recency bias and order come from the Config::rotation*()
+// accessors, so an active playlist's own settings win over the global ones.
+// Order "sequential" steps through the playlist in list order; otherwise
+// the pick is random with recency weighting.
+//
+// Scope: all rotating outputs show the SAME pick. Config::rotationOutputs()
 // narrows which outputs rotate at all; when it is empty the override is
 // installed under "*" so every output, including ones hotplugged between
 // ticks, follows the rotation.
@@ -16,14 +23,14 @@
 // broken blacklist are skipped at pick time, so a stale entry costs one
 // skipped candidate rather than a blank screen.
 //
-// Picks are weighted by recency (config playlistRecencyBias, see
+// Picks are weighted by recency (Config::rotationRecencyBias(), see
 // source/Playlist.h): a wallpaper that has not shown in a while is more
 // likely than one that just did. The pick history is kept in
 // rotation-history.json next to the config file (Config::sourcePath), loaded
 // on the first start()/refresh() and rewritten after every pick, so the
 // weighting carries over daemon restarts. With no sourcePath it stays in
 // memory only. When only one usable
-// wallpaper is enabled and scene.randomize_options is on, a tick relaunches
+// wallpaper is enabled and Config::randomizeOptions() is on, a tick relaunches
 // it (InstanceManager::restartWallpaper) so a new random variant shows.
 #pragma once
 
@@ -44,8 +51,9 @@ public:
     Rotator(EventLoop& loop, InstanceManager& manager, Config& config);
     ~Rotator();
 
-    // Rebuilds the pool from config.enabledIds() and arms the timer when it
-    // is non empty and config.playlistInterval > 0. Safe to call repeatedly
+    // Rebuilds the pool from config.rotationIds() and arms the timer when it
+    // is non empty and config.rotationInterval() > 0. Call after the active
+    // playlist changes: it picks from the new pool at once. Safe to call repeatedly
     // (after any change to enabled wallpapers, interval or outputs); each
     // call re-arms from now. Always returns true (kept for callers).
     bool start();
@@ -56,6 +64,14 @@ public:
     // picking at once only if nothing has been picked yet; an empty pool or
     // interval 0 cancels the timer but leaves the current wallpaper up.
     void refresh(bool rearm = false);
+
+    // Starts over after the pool's identity changed (the active playlist
+    // was switched or cleared): drops the overrides and the current pick,
+    // then start()s, so the screens move to the new pool at once and a
+    // sequential playlist begins at its first id. A selected playlist with
+    // interval 0 still shows one pick from it (no timer). When nothing is
+    // picked the outputs fall back to their assignments.
+    void restart();
 
     // Cancels the timer and drops the overrides, so outputs fall back to
     // their config assignments on the next apply().

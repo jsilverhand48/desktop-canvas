@@ -11,6 +11,7 @@
   <div class="brand">desktop-canvas</div>
   <nav>
     <button class="tab active" data-tab="library">Library</button>
+    <button class="tab" data-tab="playlists">Playlists</button>
     <button class="tab" data-tab="settings">Settings</button>
   </nav>
   <div id="status" class="status"></div>
@@ -46,12 +47,30 @@
         <option value="Questionable">Questionable</option>
         <option value="Mature">Mature</option>
       </select>
+      <select id="filter-playlist" title="Only wallpapers in this playlist">
+        <option value="">Any playlist</option>
+      </select>
       <span id="count" class="muted"></span>
       <span class="spacer"></span>
       <button id="enable-shown">Enable shown</button>
       <button id="disable-shown">Disable shown</button>
+      <button id="playlist-visible" title="Add every visible wallpaper to a playlist (right click a wallpaper for just that one)">Add visible to playlist &#9662;</button>
     </div>
     <div id="grid" class="grid"></div>
+  </section>
+
+  <section id="tab-playlists" class="tab-page hidden">
+    <div class="toolbar">
+      <label class="row">Rotate from
+        <select id="active-playlist" title="Backgrounds cycle only through this playlist"></select>
+      </label>
+      <span class="spacer"></span>
+      <button id="new-playlist" class="primary">New playlist</button>
+    </div>
+    <div class="pl-layout">
+      <div id="pl-list" class="pl-list"></div>
+      <div id="pl-editor" class="pl-editor"></div>
+    </div>
   </section>
 
   <section id="tab-settings" class="tab-page hidden">
@@ -67,6 +86,7 @@
   <div id="d-body" class="drawer-body"></div>
 </aside>
 
+<div id="menu" class="menu hidden" role="menu"></div>
 <div id="toast" class="toast hidden"></div>
 <script src="app.js"></script>
 </body>

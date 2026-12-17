@@ -18,6 +18,14 @@
 //   assignments                      -> InstanceManager::setAssignment()
 //   broken (ids removed)             -> InstanceManager::clearBroken()
 //   enabled wallpapers               -> Rotator::refresh()
+//   active playlist (select / clear) -> Rotator::restart()
+//   active playlist ids              -> Rotator::refresh(), plus an
+//                                       advance when the current pick left
+//   active playlist interval         -> Rotator::refresh(rearm)
+//   active playlist outputs          -> Rotator::restart()
+//   playlist order / recency_bias    -> next rotation pick
+//   playlist randomize_options       -> next launch
+//   deleting the active playlist     -> back to the enabled wallpapers
 //   playlist interval / outputs      -> Rotator::refresh(rearm) or stop()
 //   playlist recency_bias            -> next rotation pick
 //   scene randomize / nsfw, pinned or allowed values
@@ -75,6 +83,23 @@ public:
     // Bulk enable / disable for the rotation pool.
     bool setEnabled(const std::vector<std::string>& ids, bool enabled,
                     std::string& error);
+    // Playlists: {"active": name|"", "items": [{"name", "ids", "count",
+    // "order", "interval", "outputs", "recency_bias", "randomize_options"}]}
+    // where an unset override is null (the global value applies).
+    json playlists() const;
+    // Creates name from an optional patch (same keys as updatePlaylist).
+    bool createPlaylist(const std::string& name, const json& patch,
+                        std::string& error);
+    // Patch keys, all optional: "name" (rename), "ids" (replace, order
+    // kept), "add" / "remove" (id lists), "order" (random | sequential),
+    // "interval", "outputs", "recency_bias", "randomize_options" (null
+    // clears the override). Validates everything before changing anything.
+    bool updatePlaylist(const std::string& name, const json& patch,
+                        std::string& error);
+    bool deletePlaylist(const std::string& name, std::string& error);
+    // Makes name the rotation pool; "" goes back to the enabled wallpapers.
+    bool setActivePlaylist(const std::string& name, std::string& error);
+
     // Shows id now on output ("" or "*" = every output) without changing
     // config; the next rotation tick takes the outputs back.
     bool show(const std::string& id, const std::string& output,
@@ -90,6 +115,10 @@ public:
 
 private:
     bool save(std::string& error);
+    // Applies a playlist patch onto pl (and newName); false on bad input.
+    bool applyPlaylistPatch(const json& patch, Config& cfg,
+                            const std::string& name, std::string& newName,
+                            std::string& error) const;
 
     EventLoop& loop_;
     Platform* platform_;  // null in tests / --list mode

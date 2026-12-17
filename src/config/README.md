@@ -20,6 +20,15 @@ settings only. `recency_bias` (default 1, clamped 0..5) sets how strongly
 picks favour wallpapers not shown in a while; 0 is a uniform draw. The pick
 history behind it is kept by Rotator in `rotation-history.json` beside the
 config file, never in config.json.
+`playlists` holds named playlists (ordered `ids`, `order` random |
+sequential, and optional `interval`, `outputs`, `recency_bias`,
+`randomize_options`) and `active_playlist` names the one rotation uses ("" =
+the enabled wallpapers). Code never reads the raw rotation fields: the
+`rotationIds()`, `rotationInterval()`, `rotationOutputs()`,
+`rotationRecencyBias()`, `rotationSequential()` and `randomizeOptions()`
+accessors return the active playlist's value when it sets one, else the
+global one. Invalid names (`validPlaylistName`) and a dangling
+`active_playlist` are dropped on load.
 The wallpaper a rotation tick picks is deliberately not persisted: it lives
 in InstanceManager's runtime override map, so `assignments` keeps meaning the
 user's own choice and the config file is not rewritten every interval.

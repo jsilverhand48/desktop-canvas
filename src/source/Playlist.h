@@ -19,8 +19,14 @@
 // not shown in a while is more likely than one that just did. bias 0 is a
 // uniform draw; larger values favour long unseen wallpapers more strongly.
 // The history survives restarts through loadHistory() / saveHistory().
+//
+// Sequential order: pickInOrder() walks the ids in list order instead,
+// starting after `current` (or at the first id when current is not in the
+// list) and wrapping, skipping ids the caller rejects. Used for playlists
+// with "order": "sequential" (config/Config.h).
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -76,6 +82,26 @@ public:
         const std::string& chosen = *pool[dist(rng_)];
         markPicked(chosen);
         return chosen;
+    }
+
+    // Next usable id after `current` in list order, wrapping; `current`
+    // itself only when it is the only usable id; "" when nothing is usable.
+    // Recorded as picked like pick().
+    template <typename Predicate>
+    std::string pickInOrder(const std::string& current, Predicate usable) {
+        if (ids_.empty()) return "";
+        size_t start = 0;
+        auto at = std::find(ids_.begin(), ids_.end(), current);
+        if (at != ids_.end())
+            start = static_cast<size_t>(at - ids_.begin()) + 1;
+        for (size_t n = 0; n < ids_.size(); ++n) {
+            const std::string& id = ids_[(start + n) % ids_.size()];
+            if (usable(id)) {
+                markPicked(id);
+                return id;
+            }
+        }
+        return "";
     }
 
     // Picks since the last time id was drawn (picks() + 1 when never).
